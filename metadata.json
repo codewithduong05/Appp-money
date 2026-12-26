@@ -1,0 +1,6 @@
+{
+  "name": "Sổ Thu Chi",
+  "description": "Ứng dụng quản lý chi tiêu cá nhân, ví tiền và hạn mức ngân sách thông minh kèm cảnh báo trực quan khi sắp hoặc đã vượt ngân sách.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

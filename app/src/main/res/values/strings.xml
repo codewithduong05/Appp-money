@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">Sổ Thu Chi</string>
+    <string name="nav_home">Tổng quan</string>
+    <string name="nav_transactions">Sổ giao dịch</string>
+    <string name="nav_budgets">Ngân sách</string>
+    <string name="nav_reports">Báo cáo</string>
+    <string name="action_add_transaction">Thêm giao dịch</string>
+    <string name="action_save">Lưu</string>
+    <string name="action_cancel">Hủy</string>
+    <string name="action_delete">Xóa</string>
+    <string name="action_edit">Sửa</string>
+    <string name="action_close">Đóng</string>
+    <string name="wallet_all">Tất cả ví</string>
+    <string name="total_balance">Tổng số dư</string>
+    <string name="monthly_income">Thu nhập</string>
+    <string name="monthly_expense">Chi tiêu</string>
+    <string name="net_flow">Cân đối</string>
+    <string name="local_storage_notice">Dữ liệu lưu cục bộ trên thiết bị</string>
+    <string name="budget_alerts_title">Cảnh báo ngân sách</string>
+    <string name="budget_status_safe">An toàn</string>
+    <string name="budget_status_warning">Sắp vượt</string>
+    <string name="budget_status_exceeded">Vượt mức</string>
+    <string name="budget_add">Đặt ngân sách</string>
+    <string name="cd_toggle_balance">Ẩn hoặc hiện số dư</string>
+    <string name="cd_prev_month">Tháng trước</string>
+    <string name="cd_next_month">Tháng sau</string>
+    <string name="cd_hero_bg">Họa tiết nền ví tiền</string>
+    <string name="cd_empty_state">Minh họa sổ tiết kiệm</string>
+    <string name="cd_search">Tìm kiếm giao dịch</string>
+    <string name="cd_clear_search">Xóa từ khóa tìm kiếm</string>
+    <string name="cd_manage">Quản lý ví và dữ liệu</string>
+</resources>
