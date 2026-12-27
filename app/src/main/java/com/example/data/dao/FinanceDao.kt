@@ -33,12 +33,18 @@ interface FinanceDao {
     @Delete
     suspend fun deleteWallet(wallet: WalletEntity)
 
-    // Categories
-    @Query("SELECT * FROM categories ORDER BY type ASC, id ASC")
+    // Categories (parent + subcategories)
+    @Query("SELECT * FROM categories ORDER BY type ASC, CASE WHEN parentId IS NULL THEN 0 ELSE 1 END, id ASC")
     fun observeCategories(): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM categories")
+    suspend fun getAllCategoriesList(): List<CategoryEntity>
 
     @Query("SELECT COUNT(*) FROM categories")
     suspend fun countCategories(): Int
+
+    @Query("SELECT COUNT(*) FROM categories WHERE parentId IS NOT NULL")
+    suspend fun countSubcategories(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategory(category: CategoryEntity): Long
@@ -46,8 +52,17 @@ interface FinanceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategories(categories: List<CategoryEntity>): List<Long>
 
+    @Update
+    suspend fun updateCategory(category: CategoryEntity)
+
     @Delete
     suspend fun deleteCategory(category: CategoryEntity)
+
+    @Query("DELETE FROM categories WHERE parentId = :parentId")
+    suspend fun deleteChildCategories(parentId: Long)
+
+    @Query("UPDATE transactions SET categoryId = :newCategoryId WHERE categoryId = :oldCategoryId")
+    suspend fun reassignTransactionsCategory(oldCategoryId: Long, newCategoryId: Long?)
 
     // Transactions
     @Query("SELECT * FROM transactions ORDER BY timestamp DESC, id DESC")

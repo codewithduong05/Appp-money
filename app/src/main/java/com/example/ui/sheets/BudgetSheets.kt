@@ -168,8 +168,15 @@ fun BudgetEditorSheet(
                 }
             }
 
+            val parentCats = remember(expenseCategories) { expenseCategories.filter { it.isParent } }
+            val selectedCatObj = expenseCategories.firstOrNull { it.id == selectedCategoryId }
+            val activeParentId = selectedCatObj?.parentId ?: selectedCatObj?.id ?: parentCats.firstOrNull()?.id
+            val childCats = remember(expenseCategories, activeParentId) {
+                expenseCategories.filter { it.parentId == activeParentId }
+            }
+
             Text(
-                text = "Danh mục chi tiêu",
+                text = "Danh mục chi tiêu (cha hoặc con)",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -179,8 +186,8 @@ fun BudgetEditorSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                expenseCategories.forEach { cat ->
-                    val isSelected = selectedCategoryId == cat.id
+                parentCats.forEach { cat ->
+                    val isSelected = activeParentId == cat.id
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
@@ -214,6 +221,47 @@ fun BudgetEditorSheet(
                                 color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
                                 else MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                    }
+                }
+            }
+
+            if (childCats.isNotEmpty() && existingBudget == null) {
+                val parentName = parentCats.firstOrNull { it.id == activeParentId }?.name.orEmpty()
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, finance.cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Áp dụng cho cả nhóm hoặc chọn riêng 1 danh mục con:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            androidx.compose.material3.FilterChip(
+                                selected = selectedCategoryId == activeParentId,
+                                onClick = { selectedCategoryId = activeParentId },
+                                label = { Text("Cả nhóm $parentName") },
+                                shape = RoundedCornerShape(50)
+                            )
+                            childCats.forEach { child ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = selectedCategoryId == child.id,
+                                    onClick = { selectedCategoryId = child.id },
+                                    label = { Text(child.name) },
+                                    shape = RoundedCornerShape(50)
+                                )
+                            }
                         }
                     }
                 }
@@ -558,6 +606,55 @@ fun BudgetDetailSheet(
                 }
             }
 
+            if (progress.subcategoryTotals.isNotEmpty()) {
+                Text(
+                    text = "Phân bổ theo danh mục con",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    border = BorderStroke(1.dp, finance.cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        progress.subcategoryTotals.forEach { sub ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CategoryIconBadge(
+                                    iconKey = sub.category.iconKey,
+                                    colorHex = sub.category.colorHex,
+                                    size = 30.dp,
+                                    iconSize = 15.dp,
+                                    cornerRadius = 9.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = sub.category.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = formatVnd(sub.amount),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Text(
                 text = "Giao dịch thuộc danh mục (${progress.transactions.size})",
                 style = MaterialTheme.typography.titleSmall,
@@ -579,9 +676,17 @@ fun BudgetDetailSheet(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         progress.transactions.forEachIndexed { idx, tx ->
+                            val txCat = progress.subcategoryTotals.firstOrNull { it.category.id == tx.categoryId }?.category
+                                ?: progress.category
+                            val txParent = if (txCat.id != progress.category.id && progress.category.isParent) {
+                                progress.category
+                            } else {
+                                progress.parentCategory
+                            }
                             TransactionRow(
                                 transaction = tx,
-                                category = progress.category,
+                                category = txCat,
+                                parentCategory = txParent,
                                 wallet = wallets[tx.walletId],
                                 toWallet = null,
                                 showDate = true,

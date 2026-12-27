@@ -53,8 +53,24 @@ class FinanceRepository(private val database: AppDatabase) {
         return dao.insertCategory(category)
     }
 
+    suspend fun updateCategory(category: CategoryEntity) {
+        dao.updateCategory(category)
+    }
+
     suspend fun deleteCategory(category: CategoryEntity) {
         database.withTransaction {
+            if (category.isParent) {
+                val children = dao.getAllCategoriesList().filter { it.parentId == category.id }
+                children.forEach { child ->
+                    dao.reassignTransactionsCategory(child.id, null)
+                    dao.deleteBudgetsByCategory(child.id)
+                }
+                dao.deleteChildCategories(category.id)
+                dao.reassignTransactionsCategory(category.id, null)
+            } else {
+                // Reassign subcategory transactions up to its parent category so history stays intact
+                dao.reassignTransactionsCategory(category.id, category.parentId)
+            }
             dao.deleteBudgetsByCategory(category.id)
             dao.deleteCategory(category)
         }

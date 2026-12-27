@@ -311,6 +311,10 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
                                 uiState = uiState,
                                 onStepMonth = viewModel::stepMonth,
                                 onFilterChange = viewModel::setTxFilter,
+                                onSortOrderChange = viewModel::setTxSortOrder,
+                                onSelectParentCategory = viewModel::setTxParentCategory,
+                                onSelectSubcategory = viewModel::setTxSubcategory,
+                                onClearFilters = viewModel::clearTxFilters,
                                 onSearchQueryChange = viewModel::setSearchQuery,
                                 onTransactionClick = { tx ->
                                     editingTx = tx
@@ -344,6 +348,14 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
                             AppTab.REPORTS -> ReportsScreen(
                                 uiState = uiState,
                                 onStepMonth = viewModel::stepMonth,
+                                onShowExpenseChange = viewModel::setReportShowExpense,
+                                onSelectParentCategory = viewModel::setReportParentCategory,
+                                onSelectSubcategory = viewModel::setReportSubcategory,
+                                onClearCategoryFilter = viewModel::clearReportCategoryFilter,
+                                onTransactionClick = { tx ->
+                                    editingTx = tx
+                                    showTxSheet = true
+                                },
                                 onOpenManageSheet = { showManageCategories = true },
                                 onRequestResetDemo = { showResetConfirm = true }
                             )
@@ -431,7 +443,10 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
             editingTransaction = editingTx,
             wallets = uiState.wallets,
             categories = uiState.categories,
-            defaultWalletId = uiState.selectedWalletId,
+            defaultWalletId = uiState.selectedWalletId ?: uiState.lastUsedWalletId,
+            defaultExpenseCategoryId = uiState.lastUsedExpenseCategoryId,
+            defaultIncomeCategoryId = uiState.lastUsedIncomeCategoryId,
+            quickTemplates = uiState.quickTemplates,
             onPreviewBudgetImpact = viewModel::previewBudgetImpact,
             onSave = viewModel::saveTransaction,
             onDelete = { viewModel.deleteTransaction(it) },
@@ -514,6 +529,7 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
         ManageCategoriesSheet(
             categories = uiState.categories,
             onAddCategory = viewModel::addCategory,
+            onDeleteCategory = viewModel::deleteCategory,
             onDismiss = { showManageCategories = false }
         )
     }

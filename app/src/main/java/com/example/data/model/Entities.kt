@@ -31,14 +31,20 @@ data class WalletEntity(
     val isDefault: Boolean = false
 )
 
-@Entity(tableName = "categories")
+@Entity(
+    tableName = "categories",
+    indices = [Index("parentId")]
+)
 data class CategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,
     val type: String, // "EXPENSE" or "INCOME"
     val iconKey: String,
-    val colorHex: Long
-)
+    val colorHex: Long,
+    val parentId: Long? = null // null = Danh mục cha, non-null = Danh mục con
+) {
+    val isParent: Boolean get() = parentId == null
+}
 
 @Entity(
     tableName = "transactions",

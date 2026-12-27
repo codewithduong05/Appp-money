@@ -382,6 +382,7 @@ fun TransactionRow(
     toWallet: WalletEntity?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    parentCategory: CategoryEntity? = null,
     showDate: Boolean = false
 ) {
     val finance = AppTheme.financeColors
@@ -390,6 +391,7 @@ fun TransactionRow(
 
     val title = when {
         isTransfer -> "Chuyển đến ${toWallet?.name ?: "ví khác"}"
+        parentCategory != null && category != null -> "${parentCategory.name} · ${category.name}"
         else -> category?.name ?: "Khác"
     }
     val subtitleParts = buildList {
@@ -536,3 +538,146 @@ fun EmptyStateCard(
 }
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
+fun CategoryHierarchyFilterBar(
+    categories: List<com.example.data.model.CategoryEntity>,
+    typeFilter: String?, // "EXPENSE", "INCOME", or null for all
+    selectedParentId: Long?,
+    selectedSubcategoryId: Long?,
+    onSelectParent: (Long?) -> Unit,
+    onSelectSubcategory: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
+    allLabel: String = "Tất cả danh mục",
+    testTagPrefix: String = "cat_filter"
+) {
+    val parents = androidx.compose.runtime.remember(categories, typeFilter) {
+        categories.filter { cat ->
+            cat.isParent && (typeFilter == null || cat.type == typeFilter)
+        }
+    }
+    val subCategories = androidx.compose.runtime.remember(categories, selectedParentId) {
+        if (selectedParentId == null) emptyList()
+        else categories.filter { it.parentId == selectedParentId }
+    }
+    val selectedParent = androidx.compose.runtime.remember(parents, selectedParentId) {
+        parents.firstOrNull { it.id == selectedParentId }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        androidx.compose.foundation.lazy.LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "all_parents") {
+                androidx.compose.material3.FilterChip(
+                    selected = selectedParentId == null,
+                    onClick = { onSelectParent(null) },
+                    label = { Text(allLabel) },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("${testTagPrefix}_all"),
+                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
+            }
+            items(
+                count = parents.size,
+                key = { parents[it].id }
+            ) { idx ->
+                val parent = parents[idx]
+                val isSelected = selectedParentId == parent.id
+                val tint = colorFromHexLong(parent.colorHex)
+                androidx.compose.material3.FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        onSelectParent(if (isSelected) null else parent.id)
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = iconForKey(parent.iconKey),
+                            contentDescription = null,
+                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else tint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text(parent.name, maxLines = 1) },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("${testTagPrefix}_parent_${parent.id}"),
+                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
+            }
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = subCategories.isNotEmpty() && selectedParent != null
+        ) {
+            androidx.compose.foundation.lazy.LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                item(key = "all_subs") {
+                    androidx.compose.material3.FilterChip(
+                        selected = selectedSubcategoryId == null,
+                        onClick = { onSelectSubcategory(null) },
+                        label = {
+                            Text(
+                                text = "Tất cả ${selectedParent?.name.orEmpty()}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("${testTagPrefix}_sub_all"),
+                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    )
+                }
+                items(
+                    count = subCategories.size,
+                    key = { subCategories[it].id }
+                ) { idx ->
+                    val sub = subCategories[idx]
+                    val isSubSelected = selectedSubcategoryId == sub.id
+                    androidx.compose.material3.FilterChip(
+                        selected = isSubSelected,
+                        onClick = {
+                            onSelectSubcategory(if (isSubSelected) null else sub.id)
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = iconForKey(sub.iconKey),
+                                contentDescription = null,
+                                tint = if (isSubSelected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    colorFromHexLong(sub.colorHex)
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = sub.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("${testTagPrefix}_sub_${sub.id}"),
+                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    )
+                }
+            }
+        }
+    }
+}

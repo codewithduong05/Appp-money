@@ -466,10 +466,20 @@ private fun CategoryBudgetCard(
                             modifier = Modifier.size(15.dp)
                         )
                     }
+                    val hierarchyHint = when {
+                        progress.parentCategory != null -> "Thuộc ${progress.parentCategory.name}"
+                        progress.childCount > 0 -> "Gồm ${progress.childCount} danh mục con"
+                        else -> null
+                    }
                     Text(
-                        text = "Cảnh báo từ ${progress.budget.alertThresholdPercent}% hạn mức · ${progress.transactions.size} giao dịch",
+                        text = buildString {
+                            if (hierarchyHint != null) append("$hierarchyHint · ")
+                            append("Cảnh báo ${progress.budget.alertThresholdPercent}% · ${progress.transactions.size} GD")
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(Modifier.width(8.dp))

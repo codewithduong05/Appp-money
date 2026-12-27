@@ -108,7 +108,7 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = stringResource(R.string.local_storage_notice),
+                        text = "Lưu cục bộ · Chưa bật đồng bộ Google",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -429,9 +429,12 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         uiState.recentTransactions.forEachIndexed { index, tx ->
+                            val cat = tx.categoryId?.let { uiState.categoryMap[it] }
+                            val parentCat = cat?.parentId?.let { uiState.categoryMap[it] }
                             TransactionRow(
                                 transaction = tx,
-                                category = tx.categoryId?.let { uiState.categoryMap[it] },
+                                category = cat,
+                                parentCategory = parentCat,
                                 wallet = uiState.walletMap[tx.walletId],
                                 toWallet = tx.toWalletId?.let { uiState.walletMap[it] },
                                 showDate = true,
