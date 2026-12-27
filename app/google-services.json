@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "292363689830",
+    "project_id": "blablo-4fffb",
+    "storage_bucket": "blablo-4fffb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:292363689830:android:cd17499642e940a65772a7",
+        "android_client_info": {
+          "package_name": "com.aistudio.sothuchi.vntrkq"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "292363689830-221njenul41ii9i0ec8qojfcvjgc80bo.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.sothuchi.vntrkq",
+            "certificate_hash": "e642cca50cd12838bb4416a00513d73cc2ddd44b"
+          }
+        },
+        {
+          "client_id": "292363689830-jeihukcodmtnqpn87gd97n1llqfl3cio.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyALyfCitOXOuOvd0M24Erjw4gXK4fFebPs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "292363689830-jeihukcodmtnqpn87gd97n1llqfl3cio.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
