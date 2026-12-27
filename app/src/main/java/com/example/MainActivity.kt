@@ -1,7 +1,9 @@
 package com.example
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +15,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,26 +64,36 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.cloud.CloudBackupRepository
+import com.example.data.cloud.attemptAutoSignIn
+import com.example.data.cloud.signOutGoogle
 import com.example.data.db.AppDatabase
 import com.example.data.model.BudgetAlertStatus
 import com.example.data.model.BudgetEntity
 import com.example.data.model.CategoryEntity
 import com.example.data.model.TransactionEntity
+import com.example.data.model.TransactionType
 import com.example.data.model.WalletEntity
+import com.example.data.preferences.AppThemeMode
+import com.example.data.preferences.UserPreferences
 import com.example.data.repository.FinanceRepository
 import com.example.ui.screens.BudgetsScreen
 import com.example.ui.screens.HomeScreen
@@ -89,6 +102,7 @@ import com.example.ui.screens.TransactionsScreen
 import com.example.ui.sheets.BudgetDetailSheet
 import com.example.ui.sheets.BudgetEditorSheet
 import com.example.ui.sheets.ManageCategoriesSheet
+import com.example.ui.sheets.SettingsAndSyncSheet
 import com.example.ui.sheets.TransactionEditorSheet
 import com.example.ui.sheets.WalletEditorSheet
 import com.example.ui.sheets.WalletSelectorSheet
@@ -98,36 +112,88 @@ import com.example.ui.state.BudgetProgress
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.SoThuChiTheme
 import com.example.ui.util.formatVnd
+import com.example.ui.viewmodel.CloudSyncViewModel
 import com.example.ui.viewmodel.FinanceViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val preferences = UserPreferences(applicationContext)
         val database = AppDatabase.getInstance(applicationContext)
         val repository = FinanceRepository(database)
-        val factory = FinanceViewModel.Factory(repository)
+        val cloudRepository = CloudBackupRepository(applicationContext, repository)
+
+        val financeFactory = FinanceViewModel.Factory(repository)
+        val cloudFactory = CloudSyncViewModel.Factory(cloudRepository, preferences)
 
         setContent {
-            SoThuChiTheme {
-                val vm: FinanceViewModel = viewModel(factory = factory)
-                SoThuChiApp(viewModel = vm)
+            val themeMode by preferences.themeMode.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDarkTheme = when (themeMode) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            DisposableEffect(isDarkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                )
+                onDispose {}
+            }
+
+            SoThuChiTheme(darkTheme = isDarkTheme) {
+                val vm: FinanceViewModel = viewModel(factory = financeFactory)
+                val cloudVm: CloudSyncViewModel = viewModel(factory = cloudFactory)
+                SoThuChiApp(
+                    viewModel = vm,
+                    cloudViewModel = cloudVm,
+                    themeMode = themeMode,
+                    isDarkTheme = isDarkTheme,
+                    onSelectThemeMode = preferences::setThemeMode
+                )
             }
         }
     }
 }
 
 @Composable
-fun SoThuChiApp(viewModel: FinanceViewModel) {
+fun SoThuChiApp(
+    viewModel: FinanceViewModel,
+    cloudViewModel: CloudSyncViewModel,
+    themeMode: AppThemeMode,
+    isDarkTheme: Boolean,
+    onSelectThemeMode: (AppThemeMode) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val cloudState by cloudViewModel.uiState.collectAsStateWithLifecycle()
     val finance = AppTheme.financeColors
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showTxSheet by remember { mutableStateOf(false) }
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    var quickAddInitialType by remember { mutableStateOf(TransactionType.EXPENSE) }
 
     var showBudgetEditor by remember { mutableStateOf(false) }
     var editingBudget by remember { mutableStateOf<BudgetEntity?>(null) }
@@ -139,10 +205,48 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
     var editingWallet by remember { mutableStateOf<WalletEntity?>(null) }
 
     var showManageCategories by remember { mutableStateOf(false) }
+    var showSettingsAndSync by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
     var activeAlertNotice by remember { mutableStateOf<BudgetAlertNotice?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Keep Firebase Auth state strictly synchronized with cloud backup listener lifecycle
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            val user = auth.currentUser
+            cloudViewModel.attachUser(user?.uid, user?.email)
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        val initialUser = Firebase.auth.currentUser
+        cloudViewModel.attachUser(initialUser?.uid, initialUser?.email)
+        onDispose {
+            Firebase.auth.removeAuthStateListener(listener)
+        }
+    }
+
+    // Attempt silent auto sign-in for already-authorized Google accounts (never blocks offline use)
+    LaunchedEffect(Unit) {
+        if (Firebase.auth.currentUser == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    val u = Firebase.auth.currentUser
+                    cloudViewModel.attachUser(u?.uid, u?.email)
+                },
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
+    }
+
+    // Auto-backup debounced whenever local financial data changes while signed in
+    LaunchedEffect(Unit) {
+        viewModel.dataChangedEvent.collectLatest {
+            cloudViewModel.scheduleAutoBackupIfNeeded()
+        }
+    }
 
     if (currentTab != AppTab.HOME) {
         BackHandler { currentTab = AppTab.HOME }
@@ -195,6 +299,7 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
                 FloatingActionButton(
                     onClick = {
                         editingTx = null
+                        quickAddInitialType = TransactionType.EXPENSE
                         showTxSheet = true
                     },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -288,8 +393,18 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
                         when (tab) {
                             AppTab.HOME -> HomeScreen(
                                 uiState = uiState,
+                                isDarkTheme = isDarkTheme,
+                                isCloudSignedIn = cloudState.signedInUid != null,
+                                isCloudSyncing = cloudState.isSyncing,
                                 onToggleHideBalance = viewModel::toggleHideBalance,
+                                onToggleThemeQuick = {
+                                    onSelectThemeMode(
+                                        if (isDarkTheme) AppThemeMode.LIGHT else AppThemeMode.DARK
+                                    )
+                                },
+                                onOpenSettingsAndSync = { showSettingsAndSync = true },
                                 onOpenWalletSelector = { showWalletSelector = true },
+                                onOpenManageCategories = { showManageCategories = true },
                                 onSelectWallet = viewModel::selectWallet,
                                 onAddWallet = {
                                     editingWallet = null
@@ -301,8 +416,14 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
                                     editingTx = tx
                                     showTxSheet = true
                                 },
+                                onQuickAddWithType = { txType ->
+                                    editingTx = null
+                                    quickAddInitialType = txType
+                                    showTxSheet = true
+                                },
                                 onAddTransactionClick = {
                                     editingTx = null
+                                    quickAddInitialType = TransactionType.EXPENSE
                                     showTxSheet = true
                                 }
                             )
@@ -322,6 +443,7 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
                                 },
                                 onAddTransactionClick = {
                                     editingTx = null
+                                    quickAddInitialType = TransactionType.EXPENSE
                                     showTxSheet = true
                                 }
                             )
@@ -356,7 +478,7 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
                                     editingTx = tx
                                     showTxSheet = true
                                 },
-                                onOpenManageSheet = { showManageCategories = true },
+                                onOpenManageSheet = { showSettingsAndSync = true },
                                 onRequestResetDemo = { showResetConfirm = true }
                             )
                         }
@@ -438,6 +560,31 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
     }
 
     // Modal Sheets
+    if (showSettingsAndSync) {
+        SettingsAndSyncSheet(
+            themeMode = themeMode,
+            cloudState = cloudState,
+            onSelectThemeMode = onSelectThemeMode,
+            onGoogleAuthSuccess = {
+                val u = Firebase.auth.currentUser
+                cloudViewModel.attachUser(u?.uid, u?.email)
+            },
+            onSignOut = {
+                scope.launch {
+                    cloudViewModel.detachListenersForSignOut()
+                    signOutGoogle(credentialManager, scope)
+                }
+            },
+            onBackupNow = { cloudViewModel.backupNow(silent = false) },
+            onRestoreFromCloud = { cloudViewModel.restoreFromCloud() },
+            onToggleAutoBackup = cloudViewModel::setAutoBackupEnabled,
+            onOpenManageCategories = { showManageCategories = true },
+            onOpenManageWallets = { showWalletSelector = true },
+            onRequestResetDemo = { showResetConfirm = true },
+            onDismiss = { showSettingsAndSync = false }
+        )
+    }
+
     if (showTxSheet) {
         TransactionEditorSheet(
             editingTransaction = editingTx,
@@ -447,6 +594,7 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
             defaultExpenseCategoryId = uiState.lastUsedExpenseCategoryId,
             defaultIncomeCategoryId = uiState.lastUsedIncomeCategoryId,
             quickTemplates = uiState.quickTemplates,
+            initialType = quickAddInitialType,
             onPreviewBudgetImpact = viewModel::previewBudgetImpact,
             onSave = viewModel::saveTransaction,
             onDelete = { viewModel.deleteTransaction(it) },
@@ -517,7 +665,7 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
             editingWallet = editingWallet,
             canDelete = uiState.wallets.size > 1,
             onSave = viewModel::saveWallet,
-            onDelete = viewModel::deleteWallet,
+            onDelete = { viewModel.deleteWallet(it) },
             onDismiss = {
                 showWalletEditor = false
                 editingWallet = null
@@ -529,6 +677,7 @@ fun SoThuChiApp(viewModel: FinanceViewModel) {
         ManageCategoriesSheet(
             categories = uiState.categories,
             onAddCategory = viewModel::addCategory,
+            onUpdateCategory = viewModel::updateCategory,
             onDeleteCategory = viewModel::deleteCategory,
             onDismiss = { showManageCategories = false }
         )

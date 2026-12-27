@@ -18,6 +18,9 @@ interface FinanceDao {
     @Query("SELECT * FROM wallets ORDER BY isDefault DESC, id ASC")
     fun observeWallets(): Flow<List<WalletEntity>>
 
+    @Query("SELECT * FROM wallets ORDER BY isDefault DESC, id ASC")
+    suspend fun getAllWalletsList(): List<WalletEntity>
+
     @Query("SELECT * FROM wallets WHERE id = :id LIMIT 1")
     suspend fun getWalletById(id: Long): WalletEntity?
 
@@ -64,9 +67,15 @@ interface FinanceDao {
     @Query("UPDATE transactions SET categoryId = :newCategoryId WHERE categoryId = :oldCategoryId")
     suspend fun reassignTransactionsCategory(oldCategoryId: Long, newCategoryId: Long?)
 
+    @Query("UPDATE categories SET colorHex = :colorHex WHERE parentId = :parentId")
+    suspend fun updateChildCategoryColors(parentId: Long, colorHex: Long)
+
     // Transactions
     @Query("SELECT * FROM transactions ORDER BY timestamp DESC, id DESC")
     fun observeAllTransactions(): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions ORDER BY timestamp DESC, id DESC")
+    suspend fun getAllTransactionsList(): List<TransactionEntity>
 
     @Query("SELECT * FROM transactions WHERE yearMonth = :yearMonth ORDER BY timestamp DESC, id DESC")
     fun observeTransactionsByMonth(yearMonth: String): Flow<List<TransactionEntity>>
@@ -95,6 +104,9 @@ interface FinanceDao {
 
     @Query("SELECT * FROM budgets ORDER BY yearMonth DESC, id ASC")
     fun observeAllBudgets(): Flow<List<BudgetEntity>>
+
+    @Query("SELECT * FROM budgets ORDER BY yearMonth DESC, id ASC")
+    suspend fun getAllBudgetsList(): List<BudgetEntity>
 
     @Query("SELECT * FROM budgets WHERE categoryId = :categoryId AND yearMonth = :yearMonth LIMIT 1")
     suspend fun getBudget(categoryId: Long, yearMonth: String): BudgetEntity?

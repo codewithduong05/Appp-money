@@ -127,16 +127,7 @@ fun ReportsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
-                            contentDescription = stringResource(R.string.cd_manage)
-                        )
-                    }
-                    IconButton(
-                        onClick = onRequestResetDemo,
-                        modifier = Modifier.testTag("reports_reset_demo_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Khôi phục dữ liệu mẫu"
+                            contentDescription = "Cài đặt, giao diện và đồng bộ Google"
                         )
                     }
                 }

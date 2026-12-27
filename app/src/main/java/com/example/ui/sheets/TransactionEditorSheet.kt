@@ -94,6 +94,7 @@ fun TransactionEditorSheet(
     defaultExpenseCategoryId: Long? = null,
     defaultIncomeCategoryId: Long? = null,
     quickTemplates: List<QuickTxTemplate> = emptyList(),
+    initialType: TransactionType = TransactionType.EXPENSE,
     onPreviewBudgetImpact: (categoryId: Long?, amount: Long, timestamp: Long, editingTxId: Long?) -> BudgetImpactPreview?,
     onSave: (
         existingId: Long,
@@ -114,7 +115,7 @@ fun TransactionEditorSheet(
 
     var type by remember {
         mutableStateOf(
-            editingTransaction?.let { TransactionType.valueOf(it.type) } ?: TransactionType.EXPENSE
+            editingTransaction?.let { TransactionType.valueOf(it.type) } ?: initialType
         )
     }
     var amountDigits by remember {

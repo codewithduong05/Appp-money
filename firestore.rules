@@ -1,0 +1,201 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidYearMonth(ym) {
+      return ym is string && ym.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidBackupMeta(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'deviceName', 'walletCount', 'categoryCount',
+               'transactionCount', 'budgetCount', 'appSchemaVersion',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'deviceName', 'walletCount', 'categoryCount',
+               'transactionCount', 'budgetCount', 'appSchemaVersion',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.userId == userId &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 100 &&
+             data.walletCount is int && data.walletCount >= 0 && data.walletCount <= 1000 &&
+             data.categoryCount is int && data.categoryCount >= 0 && data.categoryCount <= 2000 &&
+             data.transactionCount is int && data.transactionCount >= 0 && data.transactionCount <= 100000 &&
+             data.budgetCount is int && data.budgetCount >= 0 && data.budgetCount <= 5000 &&
+             data.appSchemaVersion is int && data.appSchemaVersion >= 1 && data.appSchemaVersion <= 100 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWallet(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'localId', 'name', 'balance', 'iconKey',
+               'colorHex', 'defaultWallet', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'localId', 'name', 'balance', 'iconKey',
+               'colorHex', 'defaultWallet', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId == userId &&
+             data.localId is int && data.localId > 0 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.balance is int &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 50 &&
+             data.colorHex is int &&
+             data.defaultWallet is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCategory(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'localId', 'name', 'type', 'iconKey',
+               'colorHex', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'localId', 'name', 'type', 'iconKey',
+               'colorHex', 'parentLocalId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId == userId &&
+             data.localId is int && data.localId > 0 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.type in ['EXPENSE', 'INCOME'] &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 50 &&
+             data.colorHex is int &&
+             (!('parentLocalId' in data) || (data.parentLocalId is int && data.parentLocalId > 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'localId', 'walletLocalId', 'type', 'amount',
+               'note', 'timestamp', 'yearMonth', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'localId', 'walletLocalId', 'toWalletLocalId', 'categoryLocalId',
+               'type', 'amount', 'note', 'timestamp', 'yearMonth', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId == userId &&
+             data.localId is int && data.localId > 0 &&
+             data.walletLocalId is int && data.walletLocalId > 0 &&
+             (!('toWalletLocalId' in data) || (data.toWalletLocalId is int && data.toWalletLocalId > 0)) &&
+             (!('categoryLocalId' in data) || (data.categoryLocalId is int && data.categoryLocalId > 0)) &&
+             data.type in ['EXPENSE', 'INCOME', 'TRANSFER'] &&
+             data.amount is int && data.amount > 0 && data.amount <= 999999999999 &&
+             data.note is string && data.note.size() <= 500 &&
+             data.timestamp is int && data.timestamp > 0 &&
+             isValidYearMonth(data.yearMonth) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBudget(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'localId', 'categoryLocalId', 'yearMonth',
+               'limitAmount', 'alertThresholdPercent', 'alertsEnabled',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'localId', 'categoryLocalId', 'yearMonth',
+               'limitAmount', 'alertThresholdPercent', 'alertsEnabled',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.userId == userId &&
+             data.localId is int && data.localId > 0 &&
+             data.categoryLocalId is int && data.categoryLocalId > 0 &&
+             isValidYearMonth(data.yearMonth) &&
+             data.limitAmount is int && data.limitAmount > 0 && data.limitAmount <= 999999999999 &&
+             data.alertThresholdPercent is int && data.alertThresholdPercent >= 10 && data.alertThresholdPercent <= 100 &&
+             data.alertsEnabled is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      match /meta/{metaId} {
+        allow get: if isOwner(userId) && isValidId(metaId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(metaId) && isValidBackupMeta(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(metaId) &&
+                         isValidBackupMeta(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(metaId);
+      }
+
+      match /wallets/{walletId} {
+        allow get: if isOwner(userId) && isValidId(walletId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(walletId) && isValidWallet(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(walletId) &&
+                         isValidWallet(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(walletId);
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isOwner(userId) && isValidId(categoryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(categoryId) && isValidCategory(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(categoryId) &&
+                         isValidCategory(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(categoryId);
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isOwner(userId) && isValidId(transactionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(transactionId) && isValidTransaction(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(transactionId) &&
+                         isValidTransaction(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(transactionId);
+      }
+
+      match /budgets/{budgetId} {
+        allow get: if isOwner(userId) && isValidId(budgetId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(budgetId) && isValidBudget(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(budgetId) &&
+                         isValidBudget(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(budgetId);
+      }
+    }
+  }
+}

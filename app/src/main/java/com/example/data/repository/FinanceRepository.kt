@@ -49,12 +49,40 @@ class FinanceRepository(private val database: AppDatabase) {
         }
     }
 
+    suspend fun getAllWalletsList(): List<WalletEntity> = dao.getAllWalletsList()
+    suspend fun getAllCategoriesList(): List<CategoryEntity> = dao.getAllCategoriesList()
+    suspend fun getAllTransactionsList(): List<TransactionEntity> = dao.getAllTransactionsList()
+    suspend fun getAllBudgetsList(): List<BudgetEntity> = dao.getAllBudgetsList()
+
+    suspend fun replaceAllData(
+        wallets: List<WalletEntity>,
+        categories: List<CategoryEntity>,
+        transactions: List<TransactionEntity>,
+        budgets: List<BudgetEntity>
+    ) {
+        database.withTransaction {
+            dao.clearTransactions()
+            dao.clearBudgets()
+            dao.clearWallets()
+            dao.clearCategories()
+            if (wallets.isNotEmpty()) dao.insertWallets(wallets)
+            if (categories.isNotEmpty()) dao.insertCategories(categories)
+            if (transactions.isNotEmpty()) dao.insertTransactions(transactions)
+            if (budgets.isNotEmpty()) dao.insertBudgets(budgets)
+        }
+    }
+
     suspend fun addCategory(category: CategoryEntity): Long {
         return dao.insertCategory(category)
     }
 
-    suspend fun updateCategory(category: CategoryEntity) {
-        dao.updateCategory(category)
+    suspend fun updateCategory(category: CategoryEntity, applyColorToChildren: Boolean = false) {
+        database.withTransaction {
+            dao.updateCategory(category)
+            if (category.isParent && applyColorToChildren) {
+                dao.updateChildCategoryColors(category.id, category.colorHex)
+            }
+        }
     }
 
     suspend fun deleteCategory(category: CategoryEntity) {

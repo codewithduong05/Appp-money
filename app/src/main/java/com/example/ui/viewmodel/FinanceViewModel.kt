@@ -79,6 +79,9 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     private val _undoDeleteEvent = MutableSharedFlow<TransactionEntity>(extraBufferCapacity = 2)
     val undoDeleteEvent: SharedFlow<TransactionEntity> = _undoDeleteEvent.asSharedFlow()
 
+    private val _dataChangedEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    val dataChangedEvent: SharedFlow<Unit> = _dataChangedEvent.asSharedFlow()
+
     private val _currentAllTransactions = MutableStateFlow<List<TransactionEntity>>(emptyList())
     private val _currentAllBudgets = MutableStateFlow<List<BudgetEntity>>(emptyList())
     private val _currentCategories = MutableStateFlow<List<CategoryEntity>>(emptyList())
@@ -704,6 +707,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             }
             repository.saveTransaction(tx)
             _selectedMonth.value = ym
+            _dataChangedEvent.tryEmit(Unit)
             if (preview != null && preview.projectedStatus != BudgetAlertStatus.SAFE) {
                 _budgetAlerts.tryEmit(
                     BudgetAlertNotice(
@@ -725,6 +729,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     fun deleteTransaction(tx: TransactionEntity) {
         viewModelScope.launch {
             repository.deleteTransaction(tx)
+            _dataChangedEvent.tryEmit(Unit)
             _undoDeleteEvent.tryEmit(tx)
         }
     }
@@ -732,6 +737,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     fun undoDeleteTransaction(tx: TransactionEntity) {
         viewModelScope.launch {
             repository.saveTransaction(tx.copy(id = 0L))
+            _dataChangedEvent.tryEmit(Unit)
         }
     }
 
@@ -755,6 +761,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
                     alertsEnabled = alertsEnabled
                 )
             )
+            _dataChangedEvent.tryEmit(Unit)
             _statusMessages.tryEmit("Đã lưu hạn mức ngân sách")
         }
     }
@@ -762,6 +769,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     fun deleteBudget(budgetId: Long) {
         viewModelScope.launch {
             repository.deleteBudget(budgetId)
+            _dataChangedEvent.tryEmit(Unit)
             _statusMessages.tryEmit("Đã xóa ngân sách danh mục")
         }
     }
@@ -769,6 +777,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     fun saveWallet(wallet: WalletEntity) {
         viewModelScope.launch {
             repository.saveWallet(wallet)
+            _dataChangedEvent.tryEmit(Unit)
             _statusMessages.tryEmit(
                 if (wallet.id == 0L) "Đã thêm ví ${wallet.name}" else "Đã cập nhật ví ${wallet.name}"
             )
@@ -781,6 +790,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
                 _selectedWalletId.value = null
             }
             repository.deleteWallet(wallet)
+            _dataChangedEvent.tryEmit(Unit)
             _statusMessages.tryEmit("Đã xóa ví ${wallet.name}")
         }
     }
@@ -803,8 +813,25 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
                     parentId = parentId
                 )
             )
+            _dataChangedEvent.tryEmit(Unit)
             val label = if (parentId == null) "danh mục cha" else "danh mục con"
             _statusMessages.tryEmit("Đã thêm $label ${name.trim()}")
+        }
+    }
+
+    fun updateCategory(
+        category: CategoryEntity,
+        applyColorToChildren: Boolean = false
+    ) {
+        if (category.name.isBlank()) return
+        viewModelScope.launch {
+            repository.updateCategory(
+                category = category.copy(name = category.name.trim()),
+                applyColorToChildren = applyColorToChildren
+            )
+            _dataChangedEvent.tryEmit(Unit)
+            val label = if (category.isParent) "danh mục cha" else "danh mục con"
+            _statusMessages.tryEmit("Đã cập nhật $label ${category.name.trim()}")
         }
     }
 
@@ -819,6 +846,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
                 _reportParentCategoryId.value = null
                 _reportSubcategoryId.value = null
             }
+            _dataChangedEvent.tryEmit(Unit)
             _statusMessages.tryEmit("Đã xóa danh mục ${category.name}")
         }
     }
@@ -832,6 +860,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             _reportParentCategoryId.value = null
             _reportSubcategoryId.value = null
             _selectedMonth.value = currentYearMonth()
+            _dataChangedEvent.tryEmit(Unit)
             _statusMessages.tryEmit("Đã khôi phục dữ liệu mẫu")
         }
     }

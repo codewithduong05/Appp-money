@@ -400,17 +400,24 @@ fun WalletEditorSheet(
 fun ManageCategoriesSheet(
     categories: List<CategoryEntity>,
     onAddCategory: (name: String, type: CategoryType, iconKey: String, colorHex: Long, parentId: Long?) -> Unit,
+    onUpdateCategory: (category: CategoryEntity, applyColorToChildren: Boolean) -> Unit,
     onDeleteCategory: (CategoryEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     val finance = AppTheme.financeColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
+
+    var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
+    var categoryPendingDelete by remember { mutableStateOf<CategoryEntity?>(null) }
+
     var name by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(CategoryType.EXPENSE) }
     var isSubcategory by remember { mutableStateOf(false) }
     var selectedParentId by remember { mutableStateOf<Long?>(null) }
     var iconKey by remember { mutableStateOf("shopping") }
     var colorHex by remember { mutableLongStateOf(availablePaletteHex[2]) }
+    var applyColorToChildren by remember { mutableStateOf(false) }
     var expandedParentIds by remember { mutableStateOf(setOf<Long>()) }
 
     val parentsOfType = remember(categories, type) {
@@ -421,10 +428,28 @@ fun ManageCategoriesSheet(
     }
 
     val effectiveParentId = if (isSubcategory) {
-        selectedParentId?.takeIf { id -> parentsOfType.any { it.id == id } }
-            ?: parentsOfType.firstOrNull()?.id
+        selectedParentId?.takeIf { id ->
+            parentsOfType.any { it.id == id && it.id != editingCategory?.id }
+        } ?: parentsOfType.firstOrNull { it.id != editingCategory?.id }?.id
     } else {
         null
+    }
+
+    fun startEditing(cat: CategoryEntity) {
+        editingCategory = cat
+        name = cat.name
+        type = if (cat.type == CategoryType.INCOME.name) CategoryType.INCOME else CategoryType.EXPENSE
+        isSubcategory = !cat.isParent
+        selectedParentId = cat.parentId
+        iconKey = cat.iconKey
+        colorHex = cat.colorHex
+        applyColorToChildren = false
+    }
+
+    fun resetForm() {
+        editingCategory = null
+        name = ""
+        applyColorToChildren = false
     }
 
     ModalBottomSheet(
@@ -438,61 +463,124 @@ fun ManageCategoriesSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "Quản lý danh mục cha & con",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-
-            // Type toggle: Chi tiêu / Thu nhập
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = type == CategoryType.EXPENSE,
-                    onClick = {
-                        type = CategoryType.EXPENSE
-                        selectedParentId = null
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (editingCategory != null) {
+                        if (editingCategory!!.isParent) "Sửa danh mục cha" else "Sửa danh mục con"
+                    } else {
+                        "Quản lý danh mục cha & con"
                     },
-                    label = { Text("Chi tiêu") },
-                    modifier = Modifier.testTag("cat_mgr_type_expense")
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
                 )
-                FilterChip(
-                    selected = type == CategoryType.INCOME,
-                    onClick = {
-                        type = CategoryType.INCOME
-                        selectedParentId = null
-                    },
-                    label = { Text("Thu nhập") },
-                    modifier = Modifier.testTag("cat_mgr_type_income")
-                )
+                if (editingCategory != null) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { resetForm() },
+                        modifier = Modifier.testTag("cat_mgr_cancel_edit_button")
+                    ) {
+                        Text("Hủy sửa")
+                    }
+                }
             }
 
-            // Hierarchy level toggle: Danh mục cha vs Danh mục con
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !isSubcategory,
-                    onClick = { isSubcategory = false },
-                    label = { Text("Danh mục cha") },
-                    modifier = Modifier.testTag("cat_mgr_level_parent")
-                )
-                FilterChip(
-                    selected = isSubcategory,
-                    onClick = {
-                        isSubcategory = true
-                        if (selectedParentId == null) {
-                            selectedParentId = parentsOfType.firstOrNull()?.id
+            // Highlighted banner when actively editing a parent or subcategory
+            editingCategory?.let { target ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CategoryIconBadge(
+                            iconKey = iconKey,
+                            colorHex = colorHex,
+                            size = 34.dp,
+                            iconSize = 17.dp,
+                            cornerRadius = 10.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Đang chỉnh sửa: ${target.name}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = if (target.isParent) {
+                                    "Thay đổi tên, biểu tượng hoặc màu sắc áp dụng ngay cho toàn bộ giao dịch."
+                                } else {
+                                    "Có thể đổi tên, biểu tượng, màu hoặc chuyển sang danh mục cha khác."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
                         }
-                    },
-                    label = { Text("Danh mục con") },
-                    modifier = Modifier.testTag("cat_mgr_level_child")
-                )
+                    }
+                }
             }
 
-            // Parent selector when creating subcategory
+            // Type toggle (locked during edit so parent/child budgets stay consistent)
+            if (editingCategory == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = type == CategoryType.EXPENSE,
+                        onClick = {
+                            type = CategoryType.EXPENSE
+                            selectedParentId = null
+                        },
+                        label = { Text("Chi tiêu") },
+                        modifier = Modifier.testTag("cat_mgr_type_expense")
+                    )
+                    FilterChip(
+                        selected = type == CategoryType.INCOME,
+                        onClick = {
+                            type = CategoryType.INCOME
+                            selectedParentId = null
+                        },
+                        label = { Text("Thu nhập") },
+                        modifier = Modifier.testTag("cat_mgr_type_income")
+                    )
+                }
+
+                // Hierarchy level toggle: Danh mục cha vs Danh mục con
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !isSubcategory,
+                        onClick = { isSubcategory = false },
+                        label = { Text("Danh mục cha") },
+                        modifier = Modifier.testTag("cat_mgr_level_parent")
+                    )
+                    FilterChip(
+                        selected = isSubcategory,
+                        onClick = {
+                            isSubcategory = true
+                            if (selectedParentId == null) {
+                                selectedParentId = parentsOfType.firstOrNull()?.id
+                            }
+                        },
+                        label = { Text("Danh mục con") },
+                        modifier = Modifier.testTag("cat_mgr_level_child")
+                    )
+                }
+            }
+
+            // Parent selector when creating or editing a subcategory
             if (isSubcategory && parentsOfType.isNotEmpty()) {
                 Text(
                     text = "Thuộc danh mục cha",
@@ -503,25 +591,29 @@ fun ManageCategoriesSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    parentsOfType.forEach { parent ->
-                        val isSel = effectiveParentId == parent.id
-                        FilterChip(
-                            selected = isSel,
-                            onClick = {
-                                selectedParentId = parent.id
-                                colorHex = parent.colorHex
-                            },
-                            label = { Text(parent.name) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = iconForKey(parent.iconKey),
-                                    contentDescription = null,
-                                    tint = colorFromHexLong(parent.colorHex),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        )
-                    }
+                    parentsOfType
+                        .filter { it.id != editingCategory?.id }
+                        .forEach { parent ->
+                            val isSel = effectiveParentId == parent.id
+                            FilterChip(
+                                selected = isSel,
+                                onClick = {
+                                    selectedParentId = parent.id
+                                    if (editingCategory == null) {
+                                        colorHex = parent.colorHex
+                                    }
+                                },
+                                label = { Text(parent.name) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = iconForKey(parent.iconKey),
+                                        contentDescription = null,
+                                        tint = colorFromHexLong(parent.colorHex),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
                 }
             }
 
@@ -556,7 +648,7 @@ fun ManageCategoriesSheet(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = iconForKey(key),
-                                contentDescription = null,
+                                contentDescription = key,
                                 tint = if (selected) colorFromHexLong(colorHex)
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -579,31 +671,74 @@ fun ManageCategoriesSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         if (selected) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Check, contentDescription = "Màu đang chọn", tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
 
+            // Optional switch when editing a parent that has children
+            val editingTarget = editingCategory
+            val editingChildCount = editingTarget?.let { childrenByParent[it.id]?.size ?: 0 } ?: 0
+            if (editingTarget != null && editingTarget.isParent && editingChildCount > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Đồng bộ màu này cho $editingChildCount danh mục con",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    androidx.compose.material3.Switch(
+                        checked = applyColorToChildren,
+                        onCheckedChange = { applyColorToChildren = it }
+                    )
+                }
+            }
+
             Button(
                 onClick = {
-                    onAddCategory(name, type, iconKey, colorHex, effectiveParentId)
-                    effectiveParentId?.let { expandedParentIds = expandedParentIds + it }
-                    name = ""
+                    val current = editingCategory
+                    if (current != null) {
+                        val updated = current.copy(
+                            name = name.trim(),
+                            iconKey = iconKey,
+                            colorHex = colorHex,
+                            parentId = if (current.isParent) null else effectiveParentId
+                        )
+                        onUpdateCategory(updated, applyColorToChildren)
+                        resetForm()
+                    } else {
+                        onAddCategory(name, type, iconKey, colorHex, effectiveParentId)
+                        effectiveParentId?.let { expandedParentIds = expandedParentIds + it }
+                        name = ""
+                    }
                 },
                 enabled = name.isNotBlank() && (!isSubcategory || effectiveParentId != null),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(50.dp)
                     .testTag("cat_mgr_add_button"),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text(if (isSubcategory) "Thêm danh mục con" else "Thêm danh mục cha")
+                Text(
+                    text = if (editingCategory != null) {
+                        "Lưu thay đổi danh mục"
+                    } else if (isSubcategory) {
+                        "Thêm danh mục con"
+                    } else {
+                        "Thêm danh mục cha"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Cấu trúc danh mục (${parentsOfType.size} cha)",
+                text = "Cấu trúc danh mục (${parentsOfType.size} cha · chạm biểu tượng bút để sửa)",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -617,9 +752,14 @@ fun ManageCategoriesSheet(
                     parentsOfType.forEachIndexed { idx, parent ->
                         val children = childrenByParent[parent.id].orEmpty()
                         val expanded = parent.id in expandedParentIds
+                        val isEditingThisParent = editingCategory?.id == parent.id
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .background(
+                                    if (isEditingThisParent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                    else Color.Transparent
+                                )
                                 .clickable {
                                     expandedParentIds = if (expanded) {
                                         expandedParentIds - parent.id
@@ -627,7 +767,7 @@ fun ManageCategoriesSheet(
                                         expandedParentIds + parent.id
                                     }
                                 }
-                                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                .padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CategoryIconBadge(
@@ -653,7 +793,20 @@ fun ManageCategoriesSheet(
                                 )
                             }
                             IconButton(
+                                onClick = { startEditing(parent) },
+                                modifier = Modifier.testTag("cat_edit_parent_${parent.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Sửa danh mục cha ${parent.name}",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            IconButton(
                                 onClick = {
+                                    editingCategory = null
+                                    name = ""
                                     isSubcategory = true
                                     selectedParentId = parent.id
                                     colorHex = parent.colorHex
@@ -663,7 +816,19 @@ fun ManageCategoriesSheet(
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
                                     contentDescription = "Thêm danh mục con cho ${parent.name}",
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { categoryPendingDelete = parent },
+                                modifier = Modifier.testTag("cat_delete_parent_${parent.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Xóa ${parent.name}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
@@ -673,13 +838,20 @@ fun ManageCategoriesSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                                    .padding(start = 32.dp, end = 4.dp, top = 4.dp, bottom = 6.dp)
+                                    .padding(start = 28.dp, end = 2.dp, top = 4.dp, bottom = 6.dp)
                             ) {
                                 children.forEach { child ->
+                                    val isEditingThisChild = editingCategory?.id == child.id
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (isEditingThisChild) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                                                else Color.Transparent
+                                            )
+                                            .clickable { startEditing(child) }
+                                            .padding(vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
@@ -704,7 +876,18 @@ fun ManageCategoriesSheet(
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        IconButton(onClick = { onDeleteCategory(child) }) {
+                                        IconButton(
+                                            onClick = { startEditing(child) },
+                                            modifier = Modifier.testTag("cat_edit_child_${child.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = "Sửa ${child.name}",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = { categoryPendingDelete = child }) {
                                             Icon(
                                                 imageVector = Icons.Rounded.DeleteOutline,
                                                 contentDescription = "Xóa ${child.name}",
@@ -725,4 +908,44 @@ fun ManageCategoriesSheet(
             }
         }
     }
+
+    categoryPendingDelete?.let { pending ->
+        val childCount = if (pending.isParent) childrenByParent[pending.id]?.size ?: 0 else 0
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { categoryPendingDelete = null },
+            title = {
+                Text(if (pending.isParent) "Xóa danh mục cha?" else "Xóa danh mục con?")
+            },
+            text = {
+                Text(
+                    if (pending.isParent && childCount > 0) {
+                        "Xóa \"${pending.name}\" sẽ xóa kèm $childCount danh mục con. Các giao dịch cũ vẫn được giữ nguyên (chuyển sang chưa phân loại)."
+                    } else if (pending.isParent) {
+                        "Bạn muốn xóa danh mục cha \"${pending.name}\"? Các giao dịch cũ vẫn được giữ nguyên."
+                    } else {
+                        "Xóa \"${pending.name}\"? Các giao dịch thuộc danh mục này sẽ tự động chuyển về danh mục cha."
+                    }
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        if (editingCategory?.id == pending.id) {
+                            resetForm()
+                        }
+                        onDeleteCategory(pending)
+                        categoryPendingDelete = null
+                    }
+                ) {
+                    Text("Xóa", color = finance.expense, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { categoryPendingDelete = null }) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
 }
+

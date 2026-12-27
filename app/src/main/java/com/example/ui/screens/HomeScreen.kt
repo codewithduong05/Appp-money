@@ -25,7 +25,14 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -35,12 +42,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -52,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.TransactionEntity
+import com.example.data.model.TransactionType
 import com.example.data.model.WalletEntity
 import com.example.ui.components.BudgetAlertSummaryBanner
 import com.example.ui.components.BudgetProgressBar
@@ -62,7 +72,6 @@ import com.example.ui.components.TransactionRow
 import com.example.ui.state.FinanceUiState
 import com.example.ui.theme.AppTheme
 import com.example.ui.util.colorFromHexLong
-import com.example.ui.util.formatVnd
 import com.example.ui.util.formatVndCompact
 import com.example.ui.util.formatYearMonthDisplay
 import com.example.ui.util.iconForKey
@@ -70,13 +79,20 @@ import com.example.ui.util.iconForKey
 @Composable
 fun HomeScreen(
     uiState: FinanceUiState,
+    isDarkTheme: Boolean,
+    isCloudSignedIn: Boolean,
+    isCloudSyncing: Boolean,
     onToggleHideBalance: () -> Unit,
+    onToggleThemeQuick: () -> Unit,
+    onOpenSettingsAndSync: () -> Unit,
     onOpenWalletSelector: () -> Unit,
+    onOpenManageCategories: () -> Unit,
     onSelectWallet: (Long?) -> Unit,
     onAddWallet: () -> Unit,
     onGoToBudgets: () -> Unit,
     onGoToTransactions: () -> Unit,
     onTransactionClick: (TransactionEntity) -> Unit,
+    onQuickAddWithType: (TransactionType) -> Unit,
     onAddTransactionClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -92,63 +108,128 @@ fun HomeScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Top Header: Brand + Wallet Selector
+        // Top Header: Brand + Cloud Sync Pill + Quick Theme + Settings Menu
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Lưu cục bộ · Chưa bật đồng bộ Google",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    modifier = Modifier
-                        .testTag("home_wallet_selector")
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onOpenWalletSelector),
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, finance.cardBorder)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = activeWallet?.let { iconForKey(it.iconKey) }
-                                ?: Icons.Rounded.AccountBalanceWallet,
-                            contentDescription = null,
-                            tint = activeWallet?.let { colorFromHexLong(it.colorHex) }
-                                ?: MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = walletLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onToggleThemeQuick,
+                            modifier = Modifier.testTag("home_quick_theme_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = if (isDarkTheme) "Chuyển giao diện sáng" else "Chuyển giao diện tối",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenSettingsAndSync,
+                            modifier = Modifier.testTag("home_settings_sync_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Cài đặt và đồng bộ Google",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Second compact row: Wallet picker + Cloud Sync status pill
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_wallet_selector")
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenWalletSelector),
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, finance.cardBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = activeWallet?.let { iconForKey(it.iconKey) }
+                                    ?: Icons.Rounded.AccountBalanceWallet,
+                                contentDescription = null,
+                                tint = activeWallet?.let { colorFromHexLong(it.colorHex) }
+                                    ?: MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = walletLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_cloud_status_pill")
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenSettingsAndSync),
+                        shape = RoundedCornerShape(50),
+                        color = if (isCloudSignedIn) finance.safeSoft else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCloudSignedIn) finance.safe.copy(alpha = 0.35f) else finance.cardBorder
                         )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isCloudSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = if (isCloudSignedIn) finance.safe else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = when {
+                                    isCloudSyncing -> "Đang sao lưu..."
+                                    isCloudSignedIn -> "Đã đồng bộ Google"
+                                    else -> "Sao lưu Google"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isCloudSignedIn) finance.safe else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -230,7 +311,7 @@ fun HomeScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (uiState.hideBalance) "•••••••• ₫" else formatVnd(uiState.displayBalance),
+                        text = if (uiState.hideBalance) "•••••••• ₫" else com.example.ui.util.formatVnd(uiState.displayBalance),
                         style = MaterialTheme.typography.displaySmall,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
@@ -256,6 +337,51 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // One-Handed Quick Action Thumb Dock
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickActionTile(
+                    icon = Icons.Rounded.ArrowUpward,
+                    label = "Ghi chi",
+                    accent = finance.expense,
+                    softBg = finance.expenseSoft,
+                    onClick = { onQuickAddWithType(TransactionType.EXPENSE) },
+                    testTag = "home_quick_expense",
+                    modifier = Modifier.weight(1f)
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.ArrowDownward,
+                    label = "Ghi thu",
+                    accent = finance.income,
+                    softBg = finance.incomeSoft,
+                    onClick = { onQuickAddWithType(TransactionType.INCOME) },
+                    testTag = "home_quick_income",
+                    modifier = Modifier.weight(1f)
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.SwapHoriz,
+                    label = "Chuyển ví",
+                    accent = finance.transfer,
+                    softBg = finance.transferSoft,
+                    onClick = { onQuickAddWithType(TransactionType.TRANSFER) },
+                    testTag = "home_quick_transfer",
+                    modifier = Modifier.weight(1f)
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.Category,
+                    label = "Danh mục",
+                    accent = MaterialTheme.colorScheme.primary,
+                    softBg = MaterialTheme.colorScheme.primaryContainer,
+                    onClick = onOpenManageCategories,
+                    testTag = "home_quick_categories",
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
@@ -564,3 +690,56 @@ private fun WalletMiniCard(
         }
     }
 }
+
+@Composable
+private fun QuickActionTile(
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    softBg: Color,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val finance = AppTheme.financeColors
+    Surface(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .testTag(testTag)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, finance.cardBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(softBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
