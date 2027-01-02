@@ -45,6 +45,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BudgetAlertStatus
 import com.example.data.model.CategoryEntity
+import androidx.compose.material.icons.rounded.ContentCopy
+import com.example.ui.components.ActionRow
+import com.example.ui.components.AmountText
+import com.example.ui.components.OutlinedCard
 import com.example.ui.components.BudgetArcGauge
 import com.example.ui.components.BudgetProgressBar
 import com.example.ui.components.BudgetStatusBadge
@@ -65,6 +69,7 @@ fun BudgetsScreen(
     onStepMonth: (Int) -> Unit,
     onFilterChange: (BudgetFilter) -> Unit,
     onAddBudgetClick: () -> Unit,
+    onCopyPrevious: () -> Unit,
     onSetBudgetForCategory: (CategoryEntity) -> Unit,
     onBudgetCardClick: (BudgetProgress) -> Unit,
     modifier: Modifier = Modifier
@@ -119,6 +124,17 @@ fun BudgetsScreen(
             )
         }
 
+        if (uiState.canCopyBudgets) {
+            item(key = "copy_previous") {
+                OutlinedCard {
+                    ActionRow(
+                        Icons.Rounded.ContentCopy, "Sao chép từ tháng trước", "Chỉ thêm các hạn mức tháng này chưa có",
+                        onCopyPrevious, Modifier.testTag("budget_copy_previous")
+                    )
+                }
+            }
+        }
+
         // Overall Budget Overview Card with Arc Gauge
         if (uiState.budgetProgressList.isNotEmpty()) {
             item {
@@ -162,14 +178,7 @@ fun BudgetsScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Text(
-                                    text = formatVnd(kotlin.math.abs(totalRemaining)),
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = statusAccent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                AmountText(formatVnd(kotlin.math.abs(totalRemaining)), MaterialTheme.typography.headlineSmall, statusAccent)
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     text = "Đã chi: ${formatVndCompact(uiState.totalBudgetSpent)}",

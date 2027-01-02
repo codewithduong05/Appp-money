@@ -1,0 +1,14 @@
+{
+  "name": "so-thu-chi-firebase-tests",
+  "private": true,
+  "description": "Firestore rules tests and the Firebase emulators used by the Android end-to-end test.",
+  "scripts": {
+    "test:rules": "firebase emulators:exec --only firestore --project demo-sothuchi \"node --test firestore.test.js\"",
+    "test:e2e": "firebase emulators:exec --only firestore,auth --project demo-sothuchi \"./gradlew :app:testDebugUnitTest --tests com.example.data.FirebaseEmulatorTest\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "firebase": "12.19.0",
+    "firebase-tools": "14.27.0"
+  }
+}

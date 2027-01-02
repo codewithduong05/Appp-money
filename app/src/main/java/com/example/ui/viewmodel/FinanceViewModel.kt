@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.dao.MonthlyCategoryTotal
 import com.example.data.model.BudgetAlertStatus
 import com.example.data.model.BudgetEntity
 import com.example.data.model.CategoryEntity
@@ -10,29 +11,36 @@ import com.example.data.model.CategoryType
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.WalletEntity
+import com.example.data.model.TxTemplateEntity
+import com.example.data.preferences.EntryDefaults
+import com.example.data.preferences.UserPreferences
 import com.example.data.repository.FinanceRepository
+import com.example.domain.AppTime
+import com.example.domain.InsightCalculator
+import com.example.domain.ValidationException
 import com.example.ui.state.BudgetAlertNotice
 import com.example.ui.state.BudgetFilter
 import com.example.ui.state.BudgetImpactPreview
+import com.example.ui.state.BudgetMonth
 import com.example.ui.state.BudgetProgress
 import com.example.ui.state.CategoryBreakdown
 import com.example.ui.state.DayTransactionGroup
 import com.example.ui.state.FinanceUiState
-import com.example.ui.state.MonthlyTrendPoint
 import com.example.ui.state.QuickTxTemplate
-import com.example.ui.state.SubcategoryAmount
+import com.example.ui.state.DateRange
 import com.example.ui.state.TxFilter
 import com.example.ui.state.TxSortOrder
 import com.example.ui.state.buildBudgetProgress
 import com.example.ui.state.computeBudgetStatus
 import com.example.ui.state.matchesCategoryHierarchyFilter
+import com.example.ui.state.percentOf
 import com.example.ui.util.currentYearMonth
 import com.example.ui.util.dayKeyFromTimestamp
 import com.example.ui.util.formatDayHeader
-import com.example.ui.util.formatMonthShort
 import com.example.ui.util.yearMonthFromTimestamp
 import com.example.ui.util.yearMonthOffset
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -40,16 +48,22 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
-class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() {
+@OptIn(ExperimentalCoroutinesApi::class)
+class FinanceViewModel(
+    private val repository: FinanceRepository,
+    private val preferences: UserPreferences,
+    /** Called after every successful change to the user's data. */
+    private val onDataChanged: () -> Unit = {}
+) : ViewModel() {
 
     private val _selectedMonth = MutableStateFlow(currentYearMonth())
     private val _selectedWalletId = MutableStateFlow<Long?>(null)
-    private val _hideBalance = MutableStateFlow(false)
 
     // Transactions filter & sort
     private val _txFilter = MutableStateFlow(TxFilter.ALL)
@@ -57,18 +71,9 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     private val _txParentCategoryId = MutableStateFlow<Long?>(null)
     private val _txSubcategoryId = MutableStateFlow<Long?>(null)
     private val _searchQuery = MutableStateFlow("")
-
-    // Reports filter
-    private val _reportShowExpense = MutableStateFlow(true)
-    private val _reportParentCategoryId = MutableStateFlow<Long?>(null)
-    private val _reportSubcategoryId = MutableStateFlow<Long?>(null)
+    private val _txRange = MutableStateFlow<DateRange?>(null)
 
     private val _budgetFilter = MutableStateFlow(BudgetFilter.ALL)
-
-    // Fast entry remembered defaults
-    private val _lastUsedWalletId = MutableStateFlow<Long?>(null)
-    private val _lastUsedExpenseCategoryId = MutableStateFlow<Long?>(null)
-    private val _lastUsedIncomeCategoryId = MutableStateFlow<Long?>(null)
 
     private val _budgetAlerts = MutableSharedFlow<BudgetAlertNotice>(extraBufferCapacity = 4)
     val budgetAlerts: SharedFlow<BudgetAlertNotice> = _budgetAlerts.asSharedFlow()
@@ -79,19 +84,6 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     private val _undoDeleteEvent = MutableSharedFlow<TransactionEntity>(extraBufferCapacity = 2)
     val undoDeleteEvent: SharedFlow<TransactionEntity> = _undoDeleteEvent.asSharedFlow()
 
-    private val _dataChangedEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
-    val dataChangedEvent: SharedFlow<Unit> = _dataChangedEvent.asSharedFlow()
-
-    private val _currentAllTransactions = MutableStateFlow<List<TransactionEntity>>(emptyList())
-    private val _currentAllBudgets = MutableStateFlow<List<BudgetEntity>>(emptyList())
-    private val _currentCategories = MutableStateFlow<List<CategoryEntity>>(emptyList())
-
-    init {
-        viewModelScope.launch {
-            repository.ensureSeeded()
-        }
-    }
-
     private data class TxControls(
         val filter: TxFilter,
         val sortOrder: TxSortOrder,
@@ -100,42 +92,35 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         val searchQuery: String
     )
 
-    private data class ReportControls(
-        val showExpense: Boolean,
-        val parentCategoryId: Long?,
-        val subcategoryId: Long?
-    )
-
-    private data class RememberedDefaults(
-        val walletId: Long?,
-        val expenseCategoryId: Long?,
-        val incomeCategoryId: Long?
-    )
-
     private data class AllUiControls(
-        val selectedMonth: String,
         val selectedWalletId: Long?,
         val hideBalance: Boolean,
         val budgetFilter: BudgetFilter,
-        val tx: TxControls,
-        val report: ReportControls,
-        val defaults: RememberedDefaults
+        val defaults: EntryDefaults,
+        val tx: TxControls
     )
 
-    private data class HeaderControls(
-        val selectedMonth: String,
-        val selectedWalletId: Long?,
-        val hideBalance: Boolean,
-        val budgetFilter: BudgetFilter
+    /** A month together with its transactions, so the two can never be shown out of step. */
+    private data class MonthData(val yearMonth: String, val transactions: List<TransactionEntity>)
+    private data class ListData(val range: DateRange?, val transactions: List<TransactionEntity>)
+    private data class HistoryData(
+        val recent: List<TransactionEntity>,
+        val latestEntries: List<TransactionEntity>,
+        val templates: List<TxTemplateEntity>
+    )
+    private data class LedgerData(
+        val wallets: List<WalletEntity>,
+        val categories: List<CategoryEntity>,
+        val totals: List<MonthlyCategoryTotal>,
+        val budgets: List<BudgetEntity>
     )
 
-    private val headerControlsFlow = combine(
-        _selectedMonth,
-        _selectedWalletId,
-        _hideBalance,
-        _budgetFilter
-    ) { month, walletId, hide, budgetFilter ->
-        HeaderControls(month, walletId, hide, budgetFilter)
+    init {
+        viewModelScope.launch {
+            repository.ensureSeeded()
+            repository.reconcileBalances()
+            if (repository.generateDueRecurring() > 0) onDataChanged()
+        }
     }
 
     private val txControlsFlow = combine(
@@ -148,49 +133,39 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         TxControls(filter, sort, parentId, subId, query)
     }
 
-    private val reportControlsFlow = combine(
-        _reportShowExpense,
-        _reportParentCategoryId,
-        _reportSubcategoryId
-    ) { showExpense, parentId, subId ->
-        ReportControls(showExpense, parentId, subId)
+    private val controlsFlow = combine(
+        _selectedWalletId, preferences.hideBalance, _budgetFilter, preferences.entryDefaults, txControlsFlow, ::AllUiControls
+    )
+
+    private val monthFlow = _selectedMonth.flatMapLatest { month ->
+        repository.observeTransactionsByMonth(month).map { MonthData(month, it) }
     }
 
-    private val defaultsFlow = combine(
-        _lastUsedWalletId,
-        _lastUsedExpenseCategoryId,
-        _lastUsedIncomeCategoryId
-    ) { wId, eCatId, iCatId ->
-        RememberedDefaults(wId, eCatId, iCatId)
+    private val listFlow = combine(_selectedMonth, _txRange, ::Pair).flatMapLatest { (month, range) ->
+        val source = if (range == null) repository.observeTransactionsByMonth(month)
+        else repository.observeTransactions(range.from, range.until)
+        source.map { ListData(range, it) }
     }
 
-    private val allControlsFlow = combine(
-        headerControlsFlow,
-        txControlsFlow,
-        reportControlsFlow,
-        defaultsFlow
-    ) { header, tx, report, defaults ->
-        AllUiControls(
-            selectedMonth = header.selectedMonth,
-            selectedWalletId = header.selectedWalletId,
-            hideBalance = header.hideBalance,
-            budgetFilter = header.budgetFilter,
-            tx = tx,
-            report = report,
-            defaults = defaults
-        )
-    }
+    private val historyFlow = combine(
+        _selectedWalletId.flatMapLatest { repository.observeRecentTransactions(it, 6) },
+        repository.observeRecentTransactions(null, 100),
+        repository.templates,
+        ::HistoryData
+    )
+
+    private val ledgerFlow = combine(
+        repository.wallets, repository.categories, repository.monthlyCategoryTotals, repository.allBudgets, ::LedgerData
+    )
+
+    /** Latest loaded ledger for synchronous questions from the entry form, such as the budget preview. */
+    private val _ledger = MutableStateFlow(LedgerData(emptyList(), emptyList(), emptyList(), emptyList()))
 
     val uiState: StateFlow<FinanceUiState> = combine(
-        repository.wallets,
-        repository.categories,
-        repository.allTransactions,
-        repository.allBudgets,
-        allControlsFlow
-    ) { wallets, categories, allTxs, allBudgets, controls ->
-        _currentAllTransactions.value = allTxs
-        _currentAllBudgets.value = allBudgets
-        _currentCategories.value = categories
+        ledgerFlow, monthFlow, listFlow, historyFlow, controlsFlow
+    ) { ledger, month, list, history, controls ->
+        _ledger.value = ledger
+        val (wallets, categories, totals, allBudgets) = ledger
 
         val categoryMap = categories.associateBy { it.id }
         val totalBalance = wallets.sumOf { it.balance }
@@ -201,12 +176,11 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             wallets.firstOrNull { it.id == activeWalletId }?.balance ?: 0L
         }
 
-        val monthTxsAllWallets = allTxs.filter { it.yearMonth == controls.selectedMonth }
-        val monthTxs = if (activeWalletId == null) {
-            monthTxsAllWallets
-        } else {
-            monthTxsAllWallets.filter { it.walletId == activeWalletId || it.toWalletId == activeWalletId }
-        }
+        fun List<TransactionEntity>.ofActiveWallet() = if (activeWalletId == null) this
+        else filter { it.walletId == activeWalletId || it.toWalletId == activeWalletId }
+
+        val monthTxsAllWallets = month.transactions
+        val monthTxs = monthTxsAllWallets.ofActiveWallet()
 
         val monthlyIncome = monthTxs
             .filter { it.type == TransactionType.INCOME.name }
@@ -216,8 +190,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             .sumOf { it.amount }
 
         val monthExpensesAllWallets = monthTxsAllWallets.filter { it.type == TransactionType.EXPENSE.name }
-        val monthIncomesAllWallets = monthTxsAllWallets.filter { it.type == TransactionType.INCOME.name }
-        val monthBudgets = allBudgets.filter { it.yearMonth == controls.selectedMonth }
+        val monthBudgets = allBudgets.filter { it.yearMonth == month.yearMonth }
 
         // Parent category budgets automatically include spending from all subcategories
         val progressList = monthBudgets.mapNotNull { budget ->
@@ -235,99 +208,6 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
 
         val alertBudgets = progressList.filter { it.needsAlert }
         val budgetedCategoryIds = monthBudgets.map { it.categoryId }.toSet()
-        val budgetProgressByCat = progressList.associateBy { it.category.id }
-
-        // Dynamic breakdown builder: rolls up to parent categories when unfiltered,
-        // or drills into subcategories when a parent category filter is active!
-        fun buildBreakdown(
-            txs: List<TransactionEntity>,
-            parentFilterId: Long?,
-            subFilterId: Long?
-        ): List<CategoryBreakdown> {
-            val filtered = txs.filter { tx ->
-                matchesCategoryHierarchyFilter(tx.categoryId, parentFilterId, subFilterId, categoryMap)
-            }
-            val total = filtered.sumOf { it.amount }
-            return if (parentFilterId != null && subFilterId == null) {
-                filtered
-                    .groupBy { it.categoryId }
-                    .mapNotNull { (catId, list) ->
-                        val cat = catId?.let { categoryMap[it] } ?: return@mapNotNull null
-                        val sum = list.sumOf { it.amount }
-                        val bp = budgetProgressByCat[cat.id]
-                        CategoryBreakdown(
-                            category = cat,
-                            amount = sum,
-                            share = if (total > 0L) sum.toFloat() / total.toFloat() else 0f,
-                            budgetLimit = bp?.budget?.limitAmount,
-                            budgetStatus = bp?.status,
-                            txCount = list.size
-                        )
-                    }
-                    .sortedByDescending { it.amount }
-            } else {
-                filtered
-                    .groupBy { tx ->
-                        val cat = tx.categoryId?.let { categoryMap[it] } ?: return@groupBy null
-                        if (subFilterId != null) cat.id else (cat.parentId ?: cat.id)
-                    }
-                    .mapNotNull { (keyId, list) ->
-                        val cat = keyId?.let { categoryMap[it] } ?: return@mapNotNull null
-                        val sum = list.sumOf { it.amount }
-                        val subBreakdown = list
-                            .groupBy { it.categoryId }
-                            .mapNotNull { (cid, subList) ->
-                                val c = cid?.let { categoryMap[it] } ?: return@mapNotNull null
-                                SubcategoryAmount(c, subList.sumOf { it.amount })
-                            }
-                            .sortedByDescending { it.amount }
-                        val bp = budgetProgressByCat[cat.id]
-                        CategoryBreakdown(
-                            category = cat,
-                            amount = sum,
-                            share = if (total > 0L) sum.toFloat() / total.toFloat() else 0f,
-                            budgetLimit = bp?.budget?.limitAmount,
-                            budgetStatus = bp?.status,
-                            subcategoryBreakdown = subBreakdown,
-                            txCount = list.size
-                        )
-                    }
-                    .sortedByDescending { it.amount }
-            }
-        }
-
-        val expenseBreakdown = buildBreakdown(
-            monthExpensesAllWallets,
-            if (controls.report.showExpense) controls.report.parentCategoryId else null,
-            if (controls.report.showExpense) controls.report.subcategoryId else null
-        )
-        val incomeBreakdown = buildBreakdown(
-            monthIncomesAllWallets,
-            if (!controls.report.showExpense) controls.report.parentCategoryId else null,
-            if (!controls.report.showExpense) controls.report.subcategoryId else null
-        )
-
-        // Reports filtered totals, transactions & 6-month trend specifically for selected category filter
-        val reportFilteredAllType = monthTxsAllWallets.filter { tx ->
-            matchesCategoryHierarchyFilter(
-                tx.categoryId,
-                controls.report.parentCategoryId,
-                controls.report.subcategoryId,
-                categoryMap
-            )
-        }
-        val reportIncomeSum = reportFilteredAllType
-            .filter { it.type == TransactionType.INCOME.name }
-            .sumOf { it.amount }
-        val reportExpenseSum = reportFilteredAllType
-            .filter { it.type == TransactionType.EXPENSE.name }
-            .sumOf { it.amount }
-        val reportFilteredTransactions = reportFilteredAllType
-            .filter { tx ->
-                if (controls.report.showExpense) tx.type == TransactionType.EXPENSE.name
-                else tx.type == TransactionType.INCOME.name
-            }
-            .sortedWith(compareByDescending<TransactionEntity> { it.timestamp }.thenByDescending { it.id })
 
         val totalExpenseAllWallets = monthExpensesAllWallets.sumOf { it.amount }
         val unbudgetedCategories = categories
@@ -351,11 +231,12 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
 
         // Transactions tab: filter by type + parent/subcategory + search query, then sort cleanly!
         val query = controls.tx.searchQuery.trim().lowercase()
-        val filteredUnsorted = monthTxs.filter { tx ->
+        val filteredUnsorted = list.transactions.ofActiveWallet().filter { tx ->
             val matchesType = when (controls.tx.filter) {
                 TxFilter.ALL -> true
                 TxFilter.EXPENSE -> tx.type == TransactionType.EXPENSE.name
                 TxFilter.INCOME -> tx.type == TransactionType.INCOME.name
+                TxFilter.TRANSFER -> tx.type == TransactionType.TRANSFER.name
             }
             val matchesCategory = matchesCategoryHierarchyFilter(
                 tx.categoryId,
@@ -369,7 +250,8 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
                 val cat = tx.categoryId?.let { categoryMap[it] }
                 val catName = cat?.name?.lowercase().orEmpty()
                 val parentName = cat?.parentId?.let { categoryMap[it]?.name }?.lowercase().orEmpty()
-                tx.note.lowercase().contains(query) || catName.contains(query) || parentName.contains(query)
+                tx.note.lowercase().contains(query) || catName.contains(query) || parentName.contains(query) ||
+                    (query.all { it.isDigit() } && tx.amount.toString().contains(query))
             }
             matchesType && matchesCategory && matchesQuery
         }
@@ -411,47 +293,27 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
                 )
             }
 
-        // 6-month overall trend + category-filtered trend
-        val trends = (-5..0).map { offset ->
-            val ym = yearMonthOffset(controls.selectedMonth, offset)
-            val txsInYm = allTxs.filter { it.yearMonth == ym }
-            MonthlyTrendPoint(
-                yearMonth = ym,
-                label = formatMonthShort(ym),
-                income = txsInYm.filter { it.type == TransactionType.INCOME.name }.sumOf { it.amount },
-                expense = txsInYm.filter { it.type == TransactionType.EXPENSE.name }.sumOf { it.amount }
+        // Saved templates first, then the most recent distinct expenses.
+        val savedTemplates = history.templates.map { template ->
+            val category = template.categoryId?.let { categoryMap[it] }
+            QuickTxTemplate(
+                label = template.name,
+                type = template.type,
+                amount = template.amount,
+                categoryId = template.categoryId,
+                walletId = template.walletId,
+                toWalletId = template.toWalletId,
+                iconKey = category?.iconKey ?: "wallet",
+                colorHex = category?.colorHex ?: 0xFF2563EB,
+                note = template.note,
+                isSaved = true
             )
         }
-
-        val reportTrends = if (controls.report.parentCategoryId == null && controls.report.subcategoryId == null) {
-            trends
-        } else {
-            (-5..0).map { offset ->
-                val ym = yearMonthOffset(controls.selectedMonth, offset)
-                val txsInYm = allTxs.filter {
-                    it.yearMonth == ym && matchesCategoryHierarchyFilter(
-                        it.categoryId,
-                        controls.report.parentCategoryId,
-                        controls.report.subcategoryId,
-                        categoryMap
-                    )
-                }
-                MonthlyTrendPoint(
-                    yearMonth = ym,
-                    label = formatMonthShort(ym),
-                    income = txsInYm.filter { it.type == TransactionType.INCOME.name }.sumOf { it.amount },
-                    expense = txsInYm.filter { it.type == TransactionType.EXPENSE.name }.sumOf { it.amount }
-                )
-            }
-        }
-
-        // Build 1-tap quick templates from user's most recent unique expense entries
-        val quickTemplates = allTxs
+        val recentTemplates = history.latestEntries
             .asSequence()
             .filter { it.type == TransactionType.EXPENSE.name && it.categoryId != null }
-            .sortedByDescending { it.timestamp }
-            .distinctBy { "${it.categoryId}_${it.amount}" }
-            .take(5)
+            .distinctBy { it.categoryId to it.amount }
+            .filter { tx -> savedTemplates.none { it.categoryId == tx.categoryId && it.amount == tx.amount } }
             .mapNotNull { tx ->
                 val cat = categoryMap[tx.categoryId] ?: return@mapNotNull null
                 QuickTxTemplate(
@@ -465,16 +327,14 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
                     note = tx.note
                 )
             }
-            .toList()
+            .take(5)
 
-        val recentTxs = allTxs
-            .filter { activeWalletId == null || it.walletId == activeWalletId || it.toWalletId == activeWalletId }
-            .sortedWith(compareByDescending<TransactionEntity> { it.timestamp }.thenByDescending { it.id })
-            .take(6)
+        val totalBudgetLimit = topLevelBudgets.sumOf { it.budget.limitAmount }
+        val totalBudgetSpent = topLevelBudgets.sumOf { it.spentAmount }
 
         FinanceUiState(
             isLoading = false,
-            selectedMonth = controls.selectedMonth,
+            selectedMonth = month.yearMonth,
             selectedWalletId = activeWalletId,
             hideBalance = controls.hideBalance,
             wallets = wallets,
@@ -482,8 +342,8 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             monthTransactions = monthTxs,
             filteredTransactions = filteredTxs,
             groupedTransactions = grouped,
-            recentTransactions = recentTxs,
-            quickTemplates = quickTemplates,
+            recentTransactions = history.recent,
+            quickTemplates = savedTemplates + recentTemplates,
             lastUsedWalletId = controls.defaults.walletId,
             lastUsedExpenseCategoryId = controls.defaults.expenseCategoryId,
             lastUsedIncomeCategoryId = controls.defaults.incomeCategoryId,
@@ -491,29 +351,30 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             txSortOrder = controls.tx.sortOrder,
             txParentCategoryId = controls.tx.parentCategoryId,
             txSubcategoryId = controls.tx.subcategoryId,
+            txRange = list.range,
             filteredIncomeSum = filteredIncomeSum,
             filteredExpenseSum = filteredExpenseSum,
             searchQuery = controls.tx.searchQuery,
-            reportShowExpense = controls.report.showExpense,
-            reportParentCategoryId = controls.report.parentCategoryId,
-            reportSubcategoryId = controls.report.subcategoryId,
-            reportIncomeSum = reportIncomeSum,
-            reportExpenseSum = reportExpenseSum,
-            reportFilteredTransactions = reportFilteredTransactions,
-            reportTrendPoints = reportTrends,
             budgetFilter = controls.budgetFilter,
             budgetProgressList = progressList,
             alertBudgets = alertBudgets,
             unbudgetedExpenseCategories = unbudgetedCategories,
+            canCopyBudgets = AppTime.addMonths(month.yearMonth, -1).let { previous ->
+                allBudgets.any { it.yearMonth == previous && it.categoryId !in budgetedCategoryIds }
+            },
             totalBalance = totalBalance,
             displayBalance = displayBalance,
             monthlyIncome = monthlyIncome,
             monthlyExpense = monthlyExpense,
-            totalBudgetLimit = topLevelBudgets.sumOf { it.budget.limitAmount },
-            totalBudgetSpent = topLevelBudgets.sumOf { it.spentAmount },
-            expenseBreakdown = expenseBreakdown,
-            incomeBreakdown = incomeBreakdown,
-            monthlyTrends = trends
+            totalBudgetLimit = totalBudgetLimit,
+            totalBudgetSpent = totalBudgetSpent,
+            insights = InsightCalculator.calculate(
+                yearMonth = month.yearMonth,
+                monthTransactions = monthTxsAllWallets,
+                totals = totals,
+                categories = categoryMap,
+                budgetRemaining = (totalBudgetLimit - totalBudgetSpent).takeIf { topLevelBudgets.isNotEmpty() }
+            )
         )
     }
         .flowOn(Dispatchers.Default)
@@ -535,8 +396,10 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         _selectedWalletId.value = walletId
     }
 
-    fun toggleHideBalance() {
-        _hideBalance.value = !_hideBalance.value
+    fun toggleHideBalance() = preferences.setHideBalance(!preferences.hideBalance.value)
+
+    fun setTxRange(range: DateRange?) {
+        _txRange.value = range
     }
 
     fun setTxFilter(filter: TxFilter) {
@@ -544,9 +407,9 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         // Clear incompatible category filter when switching between expense and income
         val currentParentId = _txParentCategoryId.value
         if (currentParentId != null && filter != TxFilter.ALL) {
-            val cat = _currentCategories.value.firstOrNull { it.id == currentParentId }
+            val cat = _ledger.value.categories.firstOrNull { it.id == currentParentId }
             val expectedType = if (filter == TxFilter.EXPENSE) CategoryType.EXPENSE.name else CategoryType.INCOME.name
-            if (cat != null && cat.type != expectedType) {
+            if (filter == TxFilter.TRANSFER || (cat != null && cat.type != expectedType)) {
                 _txParentCategoryId.value = null
                 _txSubcategoryId.value = null
             }
@@ -571,30 +434,26 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         _txParentCategoryId.value = null
         _txSubcategoryId.value = null
         _searchQuery.value = ""
+        _txRange.value = null
+        _selectedWalletId.value = null
     }
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
     }
 
-    fun setReportShowExpense(showExpense: Boolean) {
-        _reportShowExpense.value = showExpense
-        _reportParentCategoryId.value = null
-        _reportSubcategoryId.value = null
-    }
-
-    fun setReportParentCategory(parentId: Long?) {
-        _reportParentCategoryId.value = parentId
-        _reportSubcategoryId.value = null
-    }
-
-    fun setReportSubcategory(subId: Long?) {
-        _reportSubcategoryId.value = subId
-    }
-
-    fun clearReportCategoryFilter() {
-        _reportParentCategoryId.value = null
-        _reportSubcategoryId.value = null
+    /** Earlier months in which [categoryId] had a budget, newest first. A parent includes its children. */
+    fun budgetHistory(categoryId: Long, before: String): List<BudgetMonth> {
+        val (_, categories, totals, budgets) = _ledger.value
+        val ids = categories.filter { it.id == categoryId || it.parentId == categoryId }.mapTo(HashSet()) { it.id }
+        return budgets.filter { it.categoryId == categoryId && it.yearMonth < before }
+            .sortedByDescending { it.yearMonth }.take(6)
+            .map { budget ->
+                val spent = totals.filter {
+                    it.yearMonth == budget.yearMonth && it.type == TransactionType.EXPENSE.name && it.categoryId in ids
+                }.sumOf { it.total }
+                BudgetMonth(budget.yearMonth, budget.limitAmount, spent)
+            }
     }
 
     fun setBudgetFilter(filter: BudgetFilter) {
@@ -605,11 +464,11 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         categoryId: Long?,
         amount: Long,
         timestamp: Long,
-        editingTxId: Long? = null
+        editing: TransactionEntity? = null
     ): BudgetImpactPreview? {
         if (categoryId == null || amount <= 0L) return null
         val ym = yearMonthFromTimestamp(timestamp)
-        val allCats = _currentCategories.value
+        val (_, allCats, totals, budgets) = _ledger.value
         val category = allCats.firstOrNull { it.id == categoryId } ?: return null
         val candidateIds = buildList {
             add(category.id)
@@ -617,7 +476,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         }
 
         val previews = candidateIds.mapNotNull { candidateId ->
-            val budget = _currentAllBudgets.value.firstOrNull {
+            val budget = budgets.firstOrNull {
                 it.categoryId == candidateId && it.yearMonth == ym
             } ?: return@mapNotNull null
             if (!budget.alertsEnabled || budget.limitAmount <= 0L) return@mapNotNull null
@@ -632,17 +491,17 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
                 setOf(targetCat.id)
             }
 
-            val currentSpent = _currentAllTransactions.value
-                .filter {
-                    it.type == TransactionType.EXPENSE.name &&
-                        it.categoryId in matchingIds &&
-                        it.yearMonth == ym &&
-                        it.id != editingTxId
-                }
-                .sumOf { it.amount }
+            val recorded = totals
+                .filter { it.yearMonth == ym && it.type == TransactionType.EXPENSE.name && it.categoryId in matchingIds }
+                .sumOf { it.total }
+            // The edited transaction is already part of the total; count only its new amount.
+            val replaced = editing?.takeIf {
+                it.type == TransactionType.EXPENSE.name && it.yearMonth == ym && it.categoryId in matchingIds
+            }?.amount ?: 0L
+            val currentSpent = recorded - replaced
 
             val projected = currentSpent + amount
-            val projectedPercent = ((projected.toFloat() / budget.limitAmount.toFloat()) * 100f).roundToInt()
+            val projectedPercent = percentOf(projected, budget.limitAmount)
             val projectedStatus = computeBudgetStatus(projected, budget.limitAmount, budget.alertThresholdPercent)
 
             BudgetImpactPreview(
@@ -669,8 +528,21 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         )
     }
 
+    /** Runs a change, reports it to the sync scheduler, and turns a broken rule into a message. */
+    private fun change(successMessage: String? = null, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+                onDataChanged()
+                successMessage?.let { _statusMessages.tryEmit(it) }
+            } catch (e: ValidationException) {
+                _statusMessages.tryEmit(e.message)
+            }
+        }
+    }
+
     fun saveTransaction(
-        existingId: Long = 0L,
+        editing: TransactionEntity?,
         type: TransactionType,
         amount: Long,
         walletId: Long,
@@ -678,18 +550,10 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         categoryId: Long?,
         note: String,
         timestamp: Long
-    ) {
-        if (amount <= 0L) return
+    ) = change {
         val ym = yearMonthFromTimestamp(timestamp)
-        _lastUsedWalletId.value = walletId
-        if (type == TransactionType.EXPENSE && categoryId != null) {
-            _lastUsedExpenseCategoryId.value = categoryId
-        } else if (type == TransactionType.INCOME && categoryId != null) {
-            _lastUsedIncomeCategoryId.value = categoryId
-        }
-
         val tx = TransactionEntity(
-            id = existingId,
+            id = editing?.id ?: 0L,
             walletId = walletId,
             toWalletId = if (type == TransactionType.TRANSFER) toWalletId else null,
             categoryId = if (type == TransactionType.TRANSFER) null else categoryId,
@@ -699,46 +563,50 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
             timestamp = timestamp,
             yearMonth = ym
         )
-        viewModelScope.launch {
-            val preview = if (type == TransactionType.EXPENSE) {
-                previewBudgetImpact(categoryId, amount, timestamp, existingId.takeIf { it != 0L })
-            } else {
-                null
-            }
-            repository.saveTransaction(tx)
-            _selectedMonth.value = ym
-            _dataChangedEvent.tryEmit(Unit)
-            if (preview != null && preview.projectedStatus != BudgetAlertStatus.SAFE) {
-                _budgetAlerts.tryEmit(
-                    BudgetAlertNotice(
-                        categoryName = preview.categoryName,
-                        status = preview.projectedStatus,
-                        spentAmount = preview.projectedSpent,
-                        limitAmount = preview.limitAmount,
-                        percent = preview.projectedPercent
-                    )
+        val preview = if (type == TransactionType.EXPENSE) previewBudgetImpact(categoryId, amount, timestamp, editing) else null
+        repository.saveTransaction(tx)
+        rememberChoices(type, walletId, categoryId)
+        if (_txRange.value == null) _selectedMonth.value = ym
+        if (preview != null && preview.projectedStatus != BudgetAlertStatus.SAFE) {
+            _budgetAlerts.tryEmit(
+                BudgetAlertNotice(
+                    categoryName = preview.categoryName,
+                    status = preview.projectedStatus,
+                    spentAmount = preview.projectedSpent,
+                    limitAmount = preview.limitAmount,
+                    percent = preview.projectedPercent
                 )
-            } else {
-                _statusMessages.tryEmit(
-                    if (existingId == 0L) "Đã thêm giao dịch thành công" else "Đã cập nhật giao dịch"
-                )
-            }
+            )
+        } else {
+            _statusMessages.tryEmit(if (editing == null) "Đã thêm giao dịch thành công" else "Đã cập nhật giao dịch")
         }
     }
 
-    fun deleteTransaction(tx: TransactionEntity) {
-        viewModelScope.launch {
-            repository.deleteTransaction(tx)
-            _dataChangedEvent.tryEmit(Unit)
-            _undoDeleteEvent.tryEmit(tx)
-        }
+    private fun rememberChoices(type: TransactionType, walletId: Long, categoryId: Long?) {
+        val defaults = preferences.entryDefaults.value.copy(walletId = walletId)
+        preferences.setEntryDefaults(
+            when (type) {
+                TransactionType.EXPENSE -> defaults.copy(expenseCategoryId = categoryId)
+                TransactionType.INCOME -> defaults.copy(incomeCategoryId = categoryId)
+                TransactionType.TRANSFER -> defaults
+            }
+        )
     }
 
-    fun undoDeleteTransaction(tx: TransactionEntity) {
-        viewModelScope.launch {
-            repository.saveTransaction(tx.copy(id = 0L))
-            _dataChangedEvent.tryEmit(Unit)
-        }
+    fun deleteTransaction(tx: TransactionEntity) = change {
+        repository.deleteTransaction(tx)
+        _undoDeleteEvent.tryEmit(tx)
+    }
+
+    fun undoDeleteTransaction(tx: TransactionEntity) = change { repository.restoreTransaction(tx) }
+
+    fun saveAsTemplate(tx: TransactionEntity, name: String) = change("Đã lưu mẫu $name") {
+        repository.saveTemplate(
+            TxTemplateEntity(
+                name = name.trim(), type = tx.type, amount = tx.amount, walletId = tx.walletId,
+                toWalletId = tx.toWalletId, categoryId = tx.categoryId, note = tx.note
+            )
+        )
     }
 
     fun saveBudget(
@@ -748,51 +616,35 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         limitAmount: Long,
         alertThresholdPercent: Int,
         alertsEnabled: Boolean
-    ) {
-        if (limitAmount <= 0L) return
-        viewModelScope.launch {
-            repository.upsertBudget(
-                BudgetEntity(
-                    id = id,
-                    categoryId = categoryId,
-                    yearMonth = yearMonth,
-                    limitAmount = limitAmount,
-                    alertThresholdPercent = alertThresholdPercent.coerceIn(50, 95),
-                    alertsEnabled = alertsEnabled
-                )
+    ) = change("Đã lưu hạn mức ngân sách") {
+        repository.upsertBudget(
+            BudgetEntity(
+                id = id,
+                categoryId = categoryId,
+                yearMonth = yearMonth,
+                limitAmount = limitAmount,
+                alertThresholdPercent = alertThresholdPercent.coerceIn(50, 100),
+                alertsEnabled = alertsEnabled
             )
-            _dataChangedEvent.tryEmit(Unit)
-            _statusMessages.tryEmit("Đã lưu hạn mức ngân sách")
-        }
+        )
     }
 
-    fun deleteBudget(budgetId: Long) {
-        viewModelScope.launch {
-            repository.deleteBudget(budgetId)
-            _dataChangedEvent.tryEmit(Unit)
-            _statusMessages.tryEmit("Đã xóa ngân sách danh mục")
-        }
+    fun copyBudgetsFromPreviousMonth() = change {
+        val copied = repository.copyBudgetsFromPreviousMonth(_selectedMonth.value)
+        _statusMessages.tryEmit("Đã sao chép $copied ngân sách từ tháng trước")
     }
 
-    fun saveWallet(wallet: WalletEntity) {
-        viewModelScope.launch {
-            repository.saveWallet(wallet)
-            _dataChangedEvent.tryEmit(Unit)
-            _statusMessages.tryEmit(
-                if (wallet.id == 0L) "Đã thêm ví ${wallet.name}" else "Đã cập nhật ví ${wallet.name}"
-            )
-        }
-    }
+    fun deleteBudget(budgetId: Long) = change("Đã xóa ngân sách danh mục") { repository.deleteBudget(budgetId) }
 
-    fun deleteWallet(wallet: WalletEntity) {
-        viewModelScope.launch {
-            if (_selectedWalletId.value == wallet.id) {
-                _selectedWalletId.value = null
-            }
-            repository.deleteWallet(wallet)
-            _dataChangedEvent.tryEmit(Unit)
-            _statusMessages.tryEmit("Đã xóa ví ${wallet.name}")
+    /** [before] is the wallet as it was when the form opened. */
+    fun saveWallet(wallet: WalletEntity, before: WalletEntity?) =
+        change(if (wallet.id == 0L) "Đã thêm ví ${wallet.name}" else "Đã cập nhật ví ${wallet.name}") {
+            repository.saveWallet(wallet, before?.balance)
         }
+
+    fun deleteWallet(wallet: WalletEntity) = change("Đã xóa ví ${wallet.name}") {
+        repository.deleteWallet(wallet)
+        if (_selectedWalletId.value == wallet.id) _selectedWalletId.value = null
     }
 
     fun addCategory(
@@ -801,74 +653,39 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         iconKey: String,
         colorHex: Long,
         parentId: Long? = null
-    ) {
-        if (name.isBlank()) return
-        viewModelScope.launch {
-            repository.addCategory(
-                CategoryEntity(
-                    name = name.trim(),
-                    type = type.name,
-                    iconKey = iconKey,
-                    colorHex = colorHex,
-                    parentId = parentId
-                )
-            )
-            _dataChangedEvent.tryEmit(Unit)
-            val label = if (parentId == null) "danh mục cha" else "danh mục con"
-            _statusMessages.tryEmit("Đã thêm $label ${name.trim()}")
-        }
+    ) = change("Đã thêm ${if (parentId == null) "danh mục cha" else "danh mục con"} ${name.trim()}") {
+        repository.addCategory(
+            CategoryEntity(name = name.trim(), type = type.name, iconKey = iconKey, colorHex = colorHex, parentId = parentId)
+        )
     }
 
-    fun updateCategory(
-        category: CategoryEntity,
-        applyColorToChildren: Boolean = false
-    ) {
-        if (category.name.isBlank()) return
-        viewModelScope.launch {
-            repository.updateCategory(
-                category = category.copy(name = category.name.trim()),
-                applyColorToChildren = applyColorToChildren
-            )
-            _dataChangedEvent.tryEmit(Unit)
-            val label = if (category.isParent) "danh mục cha" else "danh mục con"
-            _statusMessages.tryEmit("Đã cập nhật $label ${category.name.trim()}")
+    fun updateCategory(category: CategoryEntity, applyColorToChildren: Boolean = false) =
+        change("Đã cập nhật ${if (category.isParent) "danh mục cha" else "danh mục con"} ${category.name.trim()}") {
+            repository.updateCategory(category.copy(name = category.name.trim()), applyColorToChildren)
         }
-    }
 
-    fun deleteCategory(category: CategoryEntity) {
-        viewModelScope.launch {
-            repository.deleteCategory(category)
-            if (_txParentCategoryId.value == category.id || _txSubcategoryId.value == category.id) {
-                _txParentCategoryId.value = null
-                _txSubcategoryId.value = null
-            }
-            if (_reportParentCategoryId.value == category.id || _reportSubcategoryId.value == category.id) {
-                _reportParentCategoryId.value = null
-                _reportSubcategoryId.value = null
-            }
-            _dataChangedEvent.tryEmit(Unit)
-            _statusMessages.tryEmit("Đã xóa danh mục ${category.name}")
-        }
-    }
-
-    fun resetDemoData() {
-        viewModelScope.launch {
-            repository.resetDemoData()
-            _selectedWalletId.value = null
+    fun deleteCategory(category: CategoryEntity) = change("Đã xóa danh mục ${category.name}") {
+        repository.deleteCategory(category)
+        if (_txParentCategoryId.value == category.id || _txSubcategoryId.value == category.id) {
             _txParentCategoryId.value = null
             _txSubcategoryId.value = null
-            _reportParentCategoryId.value = null
-            _reportSubcategoryId.value = null
-            _selectedMonth.value = currentYearMonth()
-            _dataChangedEvent.tryEmit(Unit)
-            _statusMessages.tryEmit("Đã khôi phục dữ liệu mẫu")
         }
     }
 
-    class Factory(private val repository: FinanceRepository) : ViewModelProvider.Factory {
+    /** After a restore, import or reset the remembered ids belong to records that no longer exist. */
+    fun onLedgerReplaced() {
+        clearTxFilters()
+        preferences.setEntryDefaults(EntryDefaults())
+        _selectedMonth.value = currentYearMonth()
+    }
+
+    class Factory(
+        private val repository: FinanceRepository,
+        private val preferences: UserPreferences,
+        private val onDataChanged: () -> Unit
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return FinanceViewModel(repository) as T
-        }
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+            FinanceViewModel(repository, preferences, onDataChanged) as T
     }
 }

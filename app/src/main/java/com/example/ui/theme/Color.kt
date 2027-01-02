@@ -60,3 +60,6 @@ val TransferBlue = Color(0xFF2563EB)
 val TransferBlueSoft = Color(0xFFE0ECFF)
 val TransferBlueDark = Color(0xFF7AA7FF)
 val TransferBlueSoftDark = Color(0xFF172B4D)
+
+val ChartIncomeDark = Color(0xFF1DB584)
+val ChartExpenseDark = Color(0xFFE25555)

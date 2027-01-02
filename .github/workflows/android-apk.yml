@@ -4,11 +4,45 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  pull_request:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  firebase:
+    name: Firestore rules and cloud end-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+          yes | sdkmanager --licenses
+      - run: npm ci
+      - name: Rules tests
+        run: npm run test:rules
+      - name: Auth, backup and sync against the emulators
+        run: |
+          chmod +x ./gradlew
+          npm run test:e2e
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -16,11 +50,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Set up JDK 17
+      # Robolectric needs Java 21 to emulate Android 16.
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -33,9 +68,16 @@ jobs:
           sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
           yes | sdkmanager --licenses
 
+      # Google Sign-In only works for an APK whose certificate is registered in Firebase, and an APK can
+      # only update one signed with the same key. Both need one fixed key; see docs/FIREBASE_SETUP.md.
       - name: Prepare debug signing key
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f debug.keystore ]; then
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            echo "::warning title=Temporary signing key::DEBUG_KEYSTORE_BASE64 is not set. Google Sign-In will not work in this APK and it cannot update an earlier one. See docs/FIREBASE_SETUP.md."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -46,12 +88,34 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          {
+            echo "### Certificate of this APK"
+            echo "Register these fingerprints in Firebase:"
+            echo '```'
+            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
+      - name: Unit, database, migration and UI tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Lint
+        run: ./gradlew :app:lintDebug --no-daemon
+
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload test and lint reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: app/build/reports
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

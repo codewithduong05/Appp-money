@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.domain.AppTime
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
@@ -73,31 +74,11 @@ fun formatVndCompact(amount: Long): String {
 
 fun formatPlainNumber(amount: Long): String = if (amount == 0L) "" else vndFormatter.format(abs(amount))
 
-fun currentYearMonth(): String = yearMonthFromCalendar(Calendar.getInstance())
+fun currentYearMonth(): String = AppTime.yearMonth(System.currentTimeMillis())
 
-fun yearMonthFromCalendar(calendar: Calendar): String {
-    val year = calendar.get(Calendar.YEAR)
-    val month = calendar.get(Calendar.MONTH) + 1
-    return String.format(Locale.US, "%04d-%02d", year, month)
-}
+fun yearMonthFromTimestamp(timestamp: Long): String = AppTime.yearMonth(timestamp)
 
-fun yearMonthFromTimestamp(timestamp: Long): String {
-    val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
-    return yearMonthFromCalendar(cal)
-}
-
-fun yearMonthOffset(yearMonth: String, offsetMonths: Int): String {
-    val parts = yearMonth.split("-")
-    val year = parts.getOrNull(0)?.toIntOrNull() ?: return currentYearMonth()
-    val month = (parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1
-    val cal = Calendar.getInstance().apply {
-        set(Calendar.DAY_OF_MONTH, 1)
-        set(Calendar.YEAR, year)
-        set(Calendar.MONTH, month)
-        add(Calendar.MONTH, offsetMonths)
-    }
-    return yearMonthFromCalendar(cal)
-}
+fun yearMonthOffset(yearMonth: String, offsetMonths: Int): String = AppTime.addMonths(yearMonth, offsetMonths)
 
 fun formatYearMonthDisplay(yearMonth: String): String {
     val parts = yearMonth.split("-")
@@ -111,64 +92,39 @@ fun formatMonthShort(yearMonth: String): String {
     return "T$month"
 }
 
-fun remainingDaysInMonth(yearMonth: String): Int {
-    val parts = yearMonth.split("-")
-    val year = parts.getOrNull(0)?.toIntOrNull() ?: return 1
-    val month = (parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1
-    val now = Calendar.getInstance()
-    val currentYm = yearMonthFromCalendar(now)
-    return if (yearMonth == currentYm) {
-        val totalDays = now.getActualMaximum(Calendar.DAY_OF_MONTH)
-        val today = now.get(Calendar.DAY_OF_MONTH)
-        (totalDays - today + 1).coerceAtLeast(1)
-    } else {
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.DAY_OF_MONTH, 1)
-            set(Calendar.YEAR, year)
-            set(Calendar.MONTH, month)
-        }
-        if (cal.before(now)) 0 else cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-    }
-}
-
-fun formatDayHeader(timestamp: Long): String {
-    val target = Calendar.getInstance().apply { timeInMillis = timestamp }
-    val today = Calendar.getInstance()
-    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-    val dateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("vi-VN"))
-
+/** Days left including today; 0 for past months, the whole month for future ones. */
+fun remainingDaysInMonth(yearMonth: String, now: Long = System.currentTimeMillis()): Int {
+    val current = AppTime.yearMonth(now)
+    val total = AppTime.daysInMonth(yearMonth)
     return when {
-        isSameDay(target, today) -> "Hôm nay · ${dateFormat.format(Date(timestamp))}"
-        isSameDay(target, yesterday) -> "Hôm qua · ${dateFormat.format(Date(timestamp))}"
-        else -> {
-            val dayOfWeek = when (target.get(Calendar.DAY_OF_WEEK)) {
-                Calendar.MONDAY -> "Thứ 2"
-                Calendar.TUESDAY -> "Thứ 3"
-                Calendar.WEDNESDAY -> "Thứ 4"
-                Calendar.THURSDAY -> "Thứ 5"
-                Calendar.FRIDAY -> "Thứ 6"
-                Calendar.SATURDAY -> "Thứ 7"
-                else -> "Chủ nhật"
-            }
-            "$dayOfWeek · ${dateFormat.format(Date(timestamp))}"
-        }
+        yearMonth == current -> total - AppTime.dayKey(now).takeLast(2).toInt() + 1
+        yearMonth < current -> 0
+        else -> total
     }
 }
 
-fun formatShortDate(timestamp: Long): String {
-    val dateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("vi-VN"))
-    return dateFormat.format(Date(timestamp))
+fun formatDayHeader(timestamp: Long, now: Long = System.currentTimeMillis()): String {
+    val day = AppTime.startOfDay(timestamp)
+    val today = AppTime.startOfDay(now)
+    val prefix = when (day) {
+        today -> "Hôm nay"
+        today - AppTime.DAY_MS -> "Hôm qua"
+        else -> when (val dayOfWeek = AppTime.calendar(timestamp).get(Calendar.DAY_OF_WEEK)) {
+            Calendar.SUNDAY -> "Chủ nhật"
+            else -> "Thứ $dayOfWeek" // Calendar.MONDAY = 2 = "Thứ 2"
+        }
+    }
+    return "$prefix · ${formatShortDate(timestamp)}"
 }
 
-fun dayKeyFromTimestamp(timestamp: Long): String {
-    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    return fmt.format(Date(timestamp))
-}
+private fun formatDate(pattern: String, timestamp: Long): String =
+    SimpleDateFormat(pattern, Locale.forLanguageTag("vi-VN")).apply { timeZone = AppTime.zone }.format(Date(timestamp))
 
-private fun isSameDay(a: Calendar, b: Calendar): Boolean {
-    return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
-        a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
-}
+fun formatShortDate(timestamp: Long): String = formatDate("dd/MM/yyyy", timestamp)
+
+fun formatDateTime(timestamp: Long): String = formatDate("HH:mm · dd/MM/yyyy", timestamp)
+
+fun dayKeyFromTimestamp(timestamp: Long): String = AppTime.dayKey(timestamp)
 
 fun iconForKey(key: String): ImageVector = when (key) {
     "food" -> Icons.Rounded.Restaurant
@@ -213,3 +169,13 @@ val availablePaletteHex = listOf(
     0xFFD99416,
     0xFFDC2626
 )
+
+/** The icon chosen for a wallet doubles as its type. */
+fun walletTypeLabel(iconKey: String): String = when (iconKey) {
+    "cash" -> "Tiền mặt"
+    "bank" -> "Ngân hàng"
+    "card" -> "Thẻ"
+    "ewallet" -> "Ví điện tử"
+    "savings" -> "Tiết kiệm"
+    else -> "Ví"
+}

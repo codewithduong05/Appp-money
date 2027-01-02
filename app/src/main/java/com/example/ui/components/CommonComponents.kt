@@ -74,10 +74,19 @@ import com.example.ui.util.formatYearMonthDisplay
 import com.example.ui.util.iconForKey
 
 @Composable
-fun MonthNavigatorBar(
-    yearMonth: String,
+fun MonthNavigatorBar(yearMonth: String, onPrevious: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier) =
+    PeriodNavigatorBar(
+        formatYearMonthDisplay(yearMonth), onPrevious, onNext,
+        stringResource(R.string.cd_prev_month), stringResource(R.string.cd_next_month), modifier
+    )
+
+@Composable
+fun PeriodNavigatorBar(
+    label: String,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    previousDescription: String,
+    nextDescription: String,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -87,37 +96,22 @@ fun MonthNavigatorBar(
         border = BorderStroke(1.dp, AppTheme.financeColors.cardBorder)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = onPrevious,
-                modifier = Modifier.testTag("month_prev_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = stringResource(R.string.cd_prev_month),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
+            IconButton(onClick = onPrevious, modifier = Modifier.testTag("month_prev_button")) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, previousDescription, tint = MaterialTheme.colorScheme.onSurface)
             }
             Text(
-                text = formatYearMonthDisplay(yearMonth),
+                text = label,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
             )
-            IconButton(
-                onClick = onNext,
-                modifier = Modifier.testTag("month_next_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = stringResource(R.string.cd_next_month),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
+            IconButton(onClick = onNext, modifier = Modifier.testTag("month_next_button")) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, nextDescription, tint = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
@@ -243,7 +237,7 @@ fun BudgetProgressBar(
     }
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
     val markerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-    val thresholdFraction = (thresholdPercent.coerceIn(50, 95)) / 100f
+    val thresholdFraction = (thresholdPercent.coerceIn(50, 100)) / 100f
 
     Canvas(
         modifier = modifier
@@ -415,6 +409,7 @@ fun TransactionRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .testTag("tx_row_${transaction.id}")
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically

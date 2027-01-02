@@ -1,6 +1,9 @@
 package com.example.ui.sheets
 
-import android.app.DatePickerDialog
+import com.example.data.preferences.UserPreferences
+import com.example.domain.AppTime
+import com.example.domain.TransactionValidator
+import com.example.ui.components.DateChip
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -88,16 +91,19 @@ import java.util.Calendar
 @Composable
 fun TransactionEditorSheet(
     editingTransaction: TransactionEntity?,
+    /** A transaction whose values are copied into a new one. */
+    duplicateOf: TransactionEntity? = null,
     wallets: List<WalletEntity>,
     categories: List<CategoryEntity>,
     defaultWalletId: Long?,
     defaultExpenseCategoryId: Long? = null,
     defaultIncomeCategoryId: Long? = null,
     quickTemplates: List<QuickTxTemplate> = emptyList(),
+    quickAmounts: List<Long> = UserPreferences.DEFAULT_QUICK_AMOUNTS,
     initialType: TransactionType = TransactionType.EXPENSE,
-    onPreviewBudgetImpact: (categoryId: Long?, amount: Long, timestamp: Long, editingTxId: Long?) -> BudgetImpactPreview?,
+    onPreviewBudgetImpact: (categoryId: Long?, amount: Long, timestamp: Long, editing: TransactionEntity?) -> BudgetImpactPreview?,
     onSave: (
-        existingId: Long,
+        editing: TransactionEntity?,
         type: TransactionType,
         amount: Long,
         walletId: Long,
@@ -106,34 +112,33 @@ fun TransactionEditorSheet(
         note: String,
         timestamp: Long
     ) -> Unit,
-    onDelete: ((TransactionEntity) -> Unit)?,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     val finance = AppTheme.financeColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val source = editingTransaction ?: duplicateOf
     var type by remember {
         mutableStateOf(
-            editingTransaction?.let { TransactionType.valueOf(it.type) } ?: initialType
+            source?.let { TransactionType.valueOf(it.type) } ?: initialType
         )
     }
     var amountDigits by remember {
-        mutableStateOf(editingTransaction?.amount?.takeIf { it > 0L }?.toString().orEmpty())
+        mutableStateOf(source?.amount?.takeIf { it > 0L }?.toString().orEmpty())
     }
     val parsedAmount = amountDigits.toLongOrNull() ?: 0L
 
     var selectedWalletId by remember {
         mutableLongStateOf(
-            editingTransaction?.walletId
-                ?: defaultWalletId
+            source?.walletId?.takeIf { id -> wallets.any { it.id == id } }
+                ?: defaultWalletId?.takeIf { id -> wallets.any { it.id == id } }
                 ?: wallets.firstOrNull()?.id
                 ?: 0L
         )
     }
     var selectedToWalletId by remember {
         mutableLongStateOf(
-            editingTransaction?.toWalletId
+            source?.toWalletId
                 ?: wallets.firstOrNull { it.id != selectedWalletId }?.id
                 ?: wallets.firstOrNull()?.id
                 ?: 0L
@@ -159,7 +164,7 @@ fun TransactionEditorSheet(
             TransactionType.INCOME -> defaultIncomeCategoryId
             TransactionType.TRANSFER -> null
         }
-        return editingTransaction?.categoryId?.takeIf { id -> list.any { it.id == id } }
+        return source?.categoryId?.takeIf { id -> list.any { it.id == id } }
             ?: preferredId?.takeIf { id -> list.any { it.id == id } }
             ?: list.firstOrNull()?.id
     }
@@ -168,13 +173,13 @@ fun TransactionEditorSheet(
         mutableStateOf(preferredCategoryFor(type))
     }
 
-    var note by remember { mutableStateOf(editingTransaction?.note.orEmpty()) }
+    var note by remember { mutableStateOf(source?.note.orEmpty()) }
     var timestamp by remember { mutableLongStateOf(editingTransaction?.timestamp ?: System.currentTimeMillis()) }
     var savedAndContinuedNotice by remember { mutableStateOf<String?>(null) }
 
     val budgetImpact = remember(type, selectedCategoryId, parsedAmount, timestamp) {
         if (type == TransactionType.EXPENSE) {
-            onPreviewBudgetImpact(selectedCategoryId, parsedAmount, timestamp, editingTransaction?.id)
+            onPreviewBudgetImpact(selectedCategoryId, parsedAmount, timestamp, editingTransaction)
         } else {
             null
         }
@@ -213,21 +218,6 @@ fun TransactionEditorSheet(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if (editingTransaction != null && onDelete != null) {
-                    IconButton(
-                        onClick = {
-                            onDelete(editingTransaction)
-                            onDismiss()
-                        },
-                        modifier = Modifier.testTag("delete_transaction_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Xóa giao dịch",
-                            tint = finance.expense
-                        )
-                    }
-                }
             }
 
             // 1-tap Quick Templates for rapid entry
@@ -244,7 +234,7 @@ fun TransactionEditorSheet(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Mẫu nhanh gần đây",
+                            text = "Mẫu đã lưu & gần đây",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -256,7 +246,7 @@ fun TransactionEditorSheet(
                     ) {
                         items(
                             items = quickTemplates,
-                            key = { "${it.categoryId}_${it.amount}_${it.note}" }
+                            key = { "${it.isSaved}_${it.label}_${it.categoryId}_${it.amount}_${it.note}" }
                         ) { tpl ->
                             Surface(
                                 modifier = Modifier
@@ -271,6 +261,7 @@ fun TransactionEditorSheet(
                                         if (wallets.any { it.id == tpl.walletId }) {
                                             selectedWalletId = tpl.walletId
                                         }
+                                        tpl.toWalletId?.let { to -> if (wallets.any { it.id == to }) selectedToWalletId = to }
                                         note = tpl.note
                                         savedAndContinuedNotice = null
                                     },
@@ -415,7 +406,8 @@ fun TransactionEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(20_000L to "+20k", 50_000L to "+50k", 100_000L to "+100k", 500_000L to "+500k").forEach { (inc, label) ->
+                quickAmounts.forEach { inc ->
+                    val label = "+${formatVndCompact(inc)}"
                     Surface(
                         modifier = Modifier
                             .weight(1f)
@@ -684,51 +676,23 @@ fun TransactionEditorSheet(
                 FilterChip(
                     selected = false,
                     onClick = {
-                        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-                        timestamp = cal.timeInMillis
+                        timestamp = System.currentTimeMillis() - AppTime.DAY_MS
                     },
                     label = { Text("Hôm qua") },
                     shape = RoundedCornerShape(50)
                 )
-                FilterChip(
-                    selected = true,
-                    onClick = {
-                        val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
-                        DatePickerDialog(
-                            context,
-                            { _, y, m, d ->
-                                val picked = Calendar.getInstance().apply {
-                                    set(y, m, d, 12, 0, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }
-                                timestamp = picked.timeInMillis
-                            },
-                            cal.get(Calendar.YEAR),
-                            cal.get(Calendar.MONTH),
-                            cal.get(Calendar.DAY_OF_MONTH)
-                        ).show()
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.CalendarToday,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    },
-                    label = { Text(formatShortDate(timestamp)) },
-                    shape = RoundedCornerShape(50)
-                )
+                DateChip("Ngày", timestamp, { timestamp = it })
             }
 
             // Note input
             OutlinedTextField(
                 value = note,
-                onValueChange = { note = it },
+                onValueChange = { note = it.take(TransactionValidator.MAX_NOTE_LENGTH) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tx_note_input"),
                 label = { Text("Ghi chú (không bắt buộc)") },
-                placeholder = { Text("Ví dụ: Cơm trưa, Đổ xăng...") },
+                placeholder = { Text("Ví dụ: Cơm trưa, đổ xăng...") },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -772,6 +736,16 @@ fun TransactionEditorSheet(
                 }
             }
 
+            val missing = when {
+                parsedAmount <= 0L -> "Nhập số tiền để lưu."
+                type == TransactionType.TRANSFER && selectedToWalletId == selectedWalletId -> "Chọn ví nhận khác ví chuyển (cần ít nhất hai ví)."
+                type != TransactionType.TRANSFER && selectedCategoryId == null -> "Chọn danh mục để lưu."
+                else -> null
+            }
+            if (missing != null) {
+                Text(missing, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("tx_validation"))
+            }
+
             // Save Buttons (supports rapid batch entry when adding new transactions)
             if (editingTransaction == null) {
                 Row(
@@ -782,7 +756,7 @@ fun TransactionEditorSheet(
                         onClick = {
                             val savedAmount = parsedAmount
                             onSave(
-                                0L,
+                                null,
                                 type,
                                 savedAmount,
                                 selectedWalletId,
@@ -818,7 +792,7 @@ fun TransactionEditorSheet(
                     Button(
                         onClick = {
                             onSave(
-                                0L,
+                                null,
                                 type,
                                 parsedAmount,
                                 selectedWalletId,
@@ -853,7 +827,7 @@ fun TransactionEditorSheet(
                 Button(
                     onClick = {
                         onSave(
-                            editingTransaction.id,
+                            editingTransaction,
                             type,
                             parsedAmount,
                             selectedWalletId,

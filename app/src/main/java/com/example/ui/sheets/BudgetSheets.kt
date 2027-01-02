@@ -64,6 +64,10 @@ import com.example.ui.components.BudgetArcGauge
 import com.example.ui.components.BudgetProgressBar
 import com.example.ui.components.BudgetStatusBadge
 import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.ConfirmDialog
+import com.example.ui.components.OutlinedCard
+import com.example.ui.components.SectionTitle
+import com.example.ui.state.BudgetMonth
 import com.example.ui.components.TransactionRow
 import com.example.ui.state.BudgetProgress
 import com.example.ui.theme.AppTheme
@@ -113,8 +117,12 @@ fun BudgetEditorSheet(
         mutableStateOf(existingBudget?.alertsEnabled ?: true)
     }
 
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete && existingBudget != null && onDelete != null) {
+        DeleteBudgetDialog({ confirmDelete = false; onDelete(existingBudget.id); onDismiss() }, { confirmDelete = false })
+    }
     val limitAmount = limitDigits.toLongOrNull() ?: 0L
-    val thresholdPercent = ((thresholdFloat / 5f).roundToInt() * 5).coerceIn(50, 95)
+    val thresholdPercent = ((thresholdFloat / 5f).roundToInt() * 5).coerceIn(50, 100)
     val warningAmount = if (limitAmount > 0L) (limitAmount * thresholdPercent) / 100L else 0L
 
     ModalBottomSheet(
@@ -153,10 +161,7 @@ fun BudgetEditorSheet(
                 }
                 if (existingBudget != null && onDelete != null) {
                     IconButton(
-                        onClick = {
-                            onDelete(existingBudget.id)
-                            onDismiss()
-                        },
+                        onClick = { confirmDelete = true },
                         modifier = Modifier.testTag("delete_budget_button")
                     ) {
                         Icon(
@@ -406,8 +411,8 @@ fun BudgetEditorSheet(
                         Slider(
                             value = thresholdFloat,
                             onValueChange = { thresholdFloat = it },
-                            valueRange = 50f..95f,
-                            steps = 8,
+                            valueRange = 50f..100f,
+                            steps = 9,
                             colors = SliderDefaults.colors(
                                 thumbColor = finance.warning,
                                 activeTrackColor = finance.warning
@@ -453,6 +458,8 @@ fun BudgetEditorSheet(
 fun BudgetDetailSheet(
     progress: BudgetProgress,
     wallets: Map<Long, WalletEntity>,
+    /** Limits and spending of the same category in earlier months, newest first. */
+    history: List<BudgetMonth>,
     onEditBudget: () -> Unit,
     onDeleteBudget: () -> Unit,
     onTransactionClick: (TransactionEntity) -> Unit,
@@ -460,6 +467,8 @@ fun BudgetDetailSheet(
 ) {
     val finance = AppTheme.financeColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) DeleteBudgetDialog({ confirmDelete = false; onDeleteBudget(); onDismiss() }, { confirmDelete = false })
     val statusColor = when (progress.status) {
         BudgetAlertStatus.EXCEEDED -> finance.expense
         BudgetAlertStatus.WARNING -> finance.warning
@@ -572,10 +581,7 @@ fun BudgetDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = {
-                        onDeleteBudget()
-                        onDismiss()
-                    },
+                    onClick = { confirmDelete = true },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp)
                 ) {
@@ -603,6 +609,23 @@ fun BudgetDetailSheet(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text("Chỉnh sửa")
+                }
+            }
+
+            if (history.isNotEmpty()) {
+                SectionTitle("Các tháng trước")
+                OutlinedCard {
+                    history.forEachIndexed { index, month ->
+                        if (index > 0) HorizontalDivider(color = finance.cardBorder)
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Text(formatYearMonthDisplay(month.yearMonth), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${formatVnd(month.spent)} / ${formatVnd(month.limit)} (${month.percent}%)",
+                                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                                color = if (month.spent > month.limit) finance.expense else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
             }
 
@@ -708,3 +731,8 @@ fun BudgetDetailSheet(
         }
     }
 }
+
+@Composable
+private fun DeleteBudgetDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) = ConfirmDialog(
+    "Xóa ngân sách này?", "Chỉ hạn mức của tháng này bị xóa. Giao dịch không bị ảnh hưởng.", "Xóa", onConfirm, onDismiss
+)

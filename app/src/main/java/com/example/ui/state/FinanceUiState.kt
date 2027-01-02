@@ -5,7 +5,7 @@ import com.example.data.model.BudgetEntity
 import com.example.data.model.CategoryEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.WalletEntity
-import kotlin.math.roundToInt
+import com.example.domain.MonthInsights
 
 enum class AppTab(val label: String) {
     HOME("Tổng quan"),
@@ -17,8 +17,12 @@ enum class AppTab(val label: String) {
 enum class TxFilter {
     ALL,
     EXPENSE,
-    INCOME
+    INCOME,
+    TRANSFER
 }
+
+/** [from] inclusive, [until] exclusive. */
+data class DateRange(val from: Long, val until: Long)
 
 enum class TxSortOrder(val label: String) {
     NEWEST("Mới nhất"),
@@ -43,11 +47,14 @@ data class QuickTxTemplate(
     val label: String,
     val type: String,
     val amount: Long,
-    val categoryId: Long,
+    val categoryId: Long?,
     val walletId: Long,
+    val toWalletId: Long? = null,
     val iconKey: String,
     val colorHex: Long,
-    val note: String
+    val note: String,
+    /** Saved by the user, as opposed to derived from recent transactions. */
+    val isSaved: Boolean = false
 )
 
 data class BudgetProgress(
@@ -68,22 +75,20 @@ data class BudgetProgress(
     val needsAlert: Boolean get() = budget.alertsEnabled && status != BudgetAlertStatus.SAFE
 }
 
+data class BudgetMonth(val yearMonth: String, val limit: Long, val spent: Long) {
+    val percent: Int get() = percentOf(spent, limit)
+}
+
 data class CategoryBreakdown(
     val category: CategoryEntity,
     val amount: Long,
     val share: Float,
-    val budgetLimit: Long? = null,
-    val budgetStatus: BudgetAlertStatus? = null,
     val subcategoryBreakdown: List<SubcategoryAmount> = emptyList(),
     val txCount: Int = 0
 )
 
-data class MonthlyTrendPoint(
-    val yearMonth: String,
-    val label: String,
-    val income: Long,
-    val expense: Long
-)
+/** One group of a cash-flow chart; [title] names it in full, [label] fits below the axis. */
+data class FlowPoint(val label: String, val title: String, val income: Long, val expense: Long)
 
 data class DayTransactionGroup(
     val dayKey: String,
@@ -135,13 +140,7 @@ data class FinanceUiState(
     val filteredIncomeSum: Long = 0L,
     val filteredExpenseSum: Long = 0L,
     val searchQuery: String = "",
-    val reportShowExpense: Boolean = true,
-    val reportParentCategoryId: Long? = null,
-    val reportSubcategoryId: Long? = null,
-    val reportIncomeSum: Long = 0L,
-    val reportExpenseSum: Long = 0L,
-    val reportFilteredTransactions: List<TransactionEntity> = emptyList(),
-    val reportTrendPoints: List<MonthlyTrendPoint> = emptyList(),
+    val txRange: DateRange? = null,
     val budgetFilter: BudgetFilter = BudgetFilter.ALL,
     val budgetProgressList: List<BudgetProgress> = emptyList(),
     val alertBudgets: List<BudgetProgress> = emptyList(),
@@ -152,12 +151,10 @@ data class FinanceUiState(
     val monthlyExpense: Long = 0L,
     val totalBudgetLimit: Long = 0L,
     val totalBudgetSpent: Long = 0L,
-    val expenseBreakdown: List<CategoryBreakdown> = emptyList(),
-    val incomeBreakdown: List<CategoryBreakdown> = emptyList(),
-    val monthlyTrends: List<MonthlyTrendPoint> = emptyList()
+    val canCopyBudgets: Boolean = false,
+    val insights: MonthInsights? = null
 ) {
-    val categoryMap: Map<Long, CategoryEntity>
-        get() = categories.associateBy { it.id }
+    val categoryMap: Map<Long, CategoryEntity> by lazy(LazyThreadSafetyMode.PUBLICATION) { categories.associateBy { it.id } }
 
     val parentCategories: List<CategoryEntity>
         get() = categories.filter { it.parentId == null }
@@ -165,17 +162,15 @@ data class FinanceUiState(
     val childrenByParent: Map<Long, List<CategoryEntity>>
         get() = categories.filter { it.parentId != null }.groupBy { it.parentId!! }
 
-    val walletMap: Map<Long, WalletEntity>
-        get() = wallets.associateBy { it.id }
+    val walletMap: Map<Long, WalletEntity> by lazy(LazyThreadSafetyMode.PUBLICATION) { wallets.associateBy { it.id } }
 
     val hasActiveTxFilter: Boolean
         get() = txFilter != TxFilter.ALL ||
             txParentCategoryId != null ||
             txSubcategoryId != null ||
-            searchQuery.isNotBlank()
-
-    val hasActiveReportFilter: Boolean
-        get() = reportParentCategoryId != null || reportSubcategoryId != null
+            searchQuery.isNotBlank() ||
+            txRange != null ||
+            selectedWalletId != null
 
     val exceededCount: Int
         get() = budgetProgressList.count { it.status == BudgetAlertStatus.EXCEEDED }
@@ -193,7 +188,7 @@ data class FinanceUiState(
         get() = if (totalBudgetLimit > 0L) (totalBudgetSpent.toFloat() / totalBudgetLimit.toFloat()) else 0f
 
     val overallBudgetPercent: Int
-        get() = if (totalBudgetLimit > 0L) (overallBudgetRatio * 100f).roundToInt() else 0
+        get() = percentOf(totalBudgetSpent, totalBudgetLimit)
 
     val overallBudgetStatus: BudgetAlertStatus
         get() = computeBudgetStatus(totalBudgetSpent, totalBudgetLimit, 80)
@@ -230,6 +225,10 @@ fun matchesCategoryHierarchyFilter(
     return true
 }
 
+/** Whole percent, rounded half up with integer arithmetic so that large amounts stay exact. */
+fun percentOf(part: Long, whole: Long): Int =
+    if (whole <= 0L) 0 else ((part * 200L + whole) / (2L * whole)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
 fun computeBudgetStatus(
     spent: Long,
     limit: Long,
@@ -261,7 +260,7 @@ fun buildBudgetProgress(
     val matchingTxs = monthExpenseTxs.filter { it.categoryId in matchingIds }
     val spent = matchingTxs.sumOf { it.amount }
     val ratio = if (budget.limitAmount > 0L) spent.toFloat() / budget.limitAmount.toFloat() else 0f
-    val percent = if (budget.limitAmount > 0L) (ratio * 100f).roundToInt() else 0
+    val percent = percentOf(spent, budget.limitAmount)
     val status = computeBudgetStatus(spent, budget.limitAmount, budget.alertThresholdPercent)
 
     val subTotals = if (children.isNotEmpty()) {

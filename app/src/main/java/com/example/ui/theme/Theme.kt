@@ -16,6 +16,9 @@ import androidx.compose.ui.unit.dp
 @Immutable
 data class FinanceColors(
     val income: Color,
+    /** Chart fills: same hues, checked for contrast and for red-green colour blindness on each surface. */
+    val chartIncome: Color,
+    val chartExpense: Color,
     val incomeSoft: Color,
     val expense: Color,
     val expenseSoft: Color,
@@ -34,6 +37,8 @@ data class FinanceColors(
 
 private val LightFinanceColors = FinanceColors(
     income = IncomeGreen,
+    chartIncome = IncomeGreen,
+    chartExpense = ExpenseCoral,
     incomeSoft = IncomeGreenSoft,
     expense = ExpenseCoral,
     expenseSoft = ExpenseCoralSoft,
@@ -52,6 +57,8 @@ private val LightFinanceColors = FinanceColors(
 
 private val DarkFinanceColors = FinanceColors(
     income = IncomeGreenDark,
+    chartIncome = ChartIncomeDark,
+    chartExpense = ChartExpenseDark,
     incomeSoft = IncomeGreenSoftDark,
     expense = ExpenseCoralDark,
     expenseSoft = ExpenseCoralSoftDark,
@@ -90,6 +97,16 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = LightOnSurfaceVariant,
     outline = LightOutline,
+    // Without these, dialogs, menus and date pickers fall back to Material's default lavender.
+    surfaceContainerLowest = LightSurface,
+    surfaceContainerLow = LightSurface,
+    surfaceContainer = LightSurface,
+    surfaceContainerHigh = LightSurface,
+    surfaceContainerHighest = LightSurfaceVariant,
+    surfaceTint = EmeraldPrimary,
+    inverseSurface = LightOnSurface,
+    inverseOnSurface = LightSurface,
+    inversePrimary = EmeraldLight,
     outlineVariant = LightOutlineVariant,
     error = ExpenseCoral,
     onError = Color.White,
@@ -117,6 +134,15 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = DarkOnSurfaceVariant,
     outline = DarkOutline,
+    surfaceContainerLowest = DarkBackground,
+    surfaceContainerLow = DarkSurface,
+    surfaceContainer = DarkSurface,
+    surfaceContainerHigh = DarkSurface,
+    surfaceContainerHighest = DarkSurfaceVariant,
+    surfaceTint = EmeraldLight,
+    inverseSurface = DarkOnSurface,
+    inverseOnSurface = DarkSurface,
+    inversePrimary = EmeraldPrimary,
     outlineVariant = DarkOutlineVariant,
     error = ExpenseCoralDark,
     onError = Color(0xFF540D0D),

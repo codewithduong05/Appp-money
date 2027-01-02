@@ -16,16 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.ui.text.style.TextAlign
+import com.example.ui.components.AmountText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,177 +33,142 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
-import com.example.data.model.BudgetAlertStatus
 import com.example.data.model.CategoryType
 import com.example.data.model.TransactionEntity
+import com.example.domain.AppTime
+import com.example.domain.InsightCalculator
+import com.example.domain.PeriodKind
+import com.example.ui.components.AppChip
 import com.example.ui.components.CategoryHierarchyFilterBar
 import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.DateChip
 import com.example.ui.components.DonutCategoryChart
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.MonthNavigatorBar
-import com.example.ui.components.MonthlyTrendBarChart
+import com.example.ui.components.FlowBarChart
+import com.example.ui.components.OutlinedCard
+import com.example.ui.components.PeriodNavigatorBar
+import com.example.ui.components.ShareBar
 import com.example.ui.components.TransactionRow
-import com.example.ui.state.FinanceUiState
+import com.example.ui.state.percentOf
 import com.example.ui.theme.AppTheme
 import com.example.ui.util.colorFromHexLong
 import com.example.ui.util.formatVnd
 import com.example.ui.util.formatVndCompact
-import kotlin.math.roundToInt
+import com.example.ui.viewmodel.CashFlow
+import com.example.ui.viewmodel.ReportsUiState
+
+class ReportsActions(
+    val onKind: (PeriodKind) -> Unit,
+    val onCustom: (Long, Long) -> Unit,
+    val onStep: (Int) -> Unit,
+    val onShowExpense: (Boolean) -> Unit,
+    val onSelectParent: (Long?) -> Unit,
+    val onSelectSubcategory: (Long?) -> Unit,
+    val onClearCategory: () -> Unit,
+    val onTrendMonths: (Int) -> Unit,
+    val onTransactionClick: (TransactionEntity) -> Unit
+)
 
 @Composable
-fun ReportsScreen(
-    uiState: FinanceUiState,
-    onStepMonth: (Int) -> Unit,
-    onShowExpenseChange: (Boolean) -> Unit,
-    onSelectParentCategory: (Long?) -> Unit,
-    onSelectSubcategory: (Long?) -> Unit,
-    onClearCategoryFilter: () -> Unit,
-    onTransactionClick: (TransactionEntity) -> Unit,
-    onOpenManageSheet: () -> Unit,
-    onRequestResetDemo: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+fun ReportsScreen(state: ReportsUiState, hideBalance: Boolean, actions: ReportsActions, modifier: Modifier = Modifier) {
     val finance = AppTheme.financeColors
-    val showExpense = uiState.reportShowExpense
-    val breakdown = if (showExpense) uiState.expenseBreakdown else uiState.incomeBreakdown
-    val displayIncome = if (uiState.hasActiveReportFilter) uiState.reportIncomeSum else uiState.monthlyIncome
-    val displayExpense = if (uiState.hasActiveReportFilter) uiState.reportExpenseSum else uiState.monthlyExpense
-    val totalAmount = if (showExpense) displayExpense else displayIncome
-    val net = displayIncome - displayExpense
-
-    val selectedParentCat = uiState.reportParentCategoryId?.let { uiState.categoryMap[it] }
-    val selectedSubCat = uiState.reportSubcategoryId?.let { uiState.categoryMap[it] }
-    val filterTitleSuffix = when {
-        selectedSubCat != null -> " · ${selectedSubCat.name}"
-        selectedParentCat != null -> " · ${selectedParentCat.name}"
-        else -> ""
-    }
+    val controls = state.controls
+    val showExpense = controls.showExpense
+    val breakdown = state.breakdown
+    val totalAmount = if (showExpense) state.current.expense else state.current.income
+    val selectedParentCat = controls.parentId?.let { state.categoryMap[it] }
+    val selectedSubCat = controls.subcategoryId?.let { state.categoryMap[it] }
+    val filterTitleSuffix = (selectedSubCat ?: selectedParentCat)?.let { " · ${it.name}" }.orEmpty()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item(key = "header", contentType = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Báo cáo",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (uiState.hasActiveReportFilter) {
-                        Text(
-                            text = "Đang lọc${filterTitleSuffix}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-                Row {
-                    if (uiState.hasActiveReportFilter) {
-                        TextButton(
-                            onClick = onClearCategoryFilter,
-                            modifier = Modifier.testTag("reports_clear_filter_button")
-                        ) {
-                            Text("Xóa lọc")
-                        }
-                    }
-                    IconButton(
-                        onClick = onOpenManageSheet,
-                        modifier = Modifier.testTag("reports_manage_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Cài đặt, giao diện và đồng bộ Google"
-                        )
-                    }
+        item(key = "header") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Báo cáo", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
+                if (controls.hasCategoryFilter) {
+                    TextButton(onClick = actions.onClearCategory, modifier = Modifier.testTag("reports_clear_filter_button")) { Text("Xóa lọc") }
                 }
             }
         }
 
-        item(key = "month_nav", contentType = "month_nav") {
-            MonthNavigatorBar(
-                yearMonth = uiState.selectedMonth,
-                onPrevious = { onStepMonth(-1) },
-                onNext = { onStepMonth(1) }
-            )
+        item(key = "period") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(PeriodKind.entries, key = { it.name }) { kind ->
+                        AppChip(kind.label, controls.period.kind == kind, { actions.onKind(kind) }, Modifier.testTag("reports_period_${kind.name.lowercase()}"))
+                    }
+                }
+                if (controls.period.kind == PeriodKind.CUSTOM) {
+                    val last = controls.period.until - AppTime.DAY_MS
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DateChip("Từ", controls.period.from, { actions.onCustom(it, maxOf(it, last)) })
+                        DateChip("Đến", last, { actions.onCustom(minOf(it, controls.period.from), it) })
+                    }
+                }
+                PeriodNavigatorBar(controls.period.describe(), { actions.onStep(-1) }, { actions.onStep(1) }, "Kỳ trước", "Kỳ sau")
+            }
         }
 
-        // Report Category Filter Bar (filters totals, donut chart, breakdown, trend, and transactions!)
-        item(key = "category_filter", contentType = "filters") {
+        if (state.isLoading) {
+            // Zeros before the first result would look like real figures.
+            item(key = "loading") {
+                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
+            return@LazyColumn
+        }
+
+        item(key = "category_filter") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = showExpense,
-                        onClick = { onShowExpenseChange(true) },
-                        label = { Text("Chi tiêu") },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.testTag("reports_type_expense"),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = finance.expenseSoft,
-                            selectedLabelColor = finance.expense
-                        )
-                    )
-                    FilterChip(
-                        selected = !showExpense,
-                        onClick = { onShowExpenseChange(false) },
-                        label = { Text("Thu nhập") },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.testTag("reports_type_income"),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = finance.incomeSoft,
-                            selectedLabelColor = finance.income
-                        )
-                    )
+                    AppChip("Chi tiêu", showExpense, { actions.onShowExpense(true) }, Modifier.testTag("reports_type_expense"))
+                    AppChip("Thu nhập", !showExpense, { actions.onShowExpense(false) }, Modifier.testTag("reports_type_income"))
                 }
-
                 CategoryHierarchyFilterBar(
-                    categories = uiState.categories,
+                    categories = state.categories,
                     typeFilter = if (showExpense) CategoryType.EXPENSE.name else CategoryType.INCOME.name,
-                    selectedParentId = uiState.reportParentCategoryId,
-                    selectedSubcategoryId = uiState.reportSubcategoryId,
-                    onSelectParent = onSelectParentCategory,
-                    onSelectSubcategory = onSelectSubcategory,
+                    selectedParentId = controls.parentId,
+                    selectedSubcategoryId = controls.subcategoryId,
+                    onSelectParent = actions.onSelectParent,
+                    onSelectSubcategory = actions.onSelectSubcategory,
                     testTagPrefix = "reports_cat_filter"
                 )
             }
         }
 
-        // Dynamic metric tiles reflecting active category filter
-        item(key = "metrics", contentType = "metrics") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+        item(key = "metrics") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricTile("Tổng thu", formatVndCompact(state.current.income), finance.income, Modifier.weight(1f))
+                MetricTile("Tổng chi", formatVndCompact(state.current.expense), finance.expense, Modifier.weight(1f))
                 MetricTile(
-                    label = if (uiState.hasActiveReportFilter) "Thu (đã lọc)" else "Tổng thu",
-                    value = formatVndCompact(displayIncome),
-                    valueColor = finance.income,
-                    modifier = Modifier.weight(1f)
+                    "Chênh lệch", formatVndCompact(state.current.net),
+                    if (state.current.net >= 0L) MaterialTheme.colorScheme.primary else finance.expense, Modifier.weight(1f)
                 )
-                MetricTile(
-                    label = if (uiState.hasActiveReportFilter) "Chi (đã lọc)" else "Tổng chi",
-                    value = formatVndCompact(displayExpense),
-                    valueColor = finance.expense,
-                    modifier = Modifier.weight(1f)
-                )
-                MetricTile(
-                    label = "Chênh lệch",
-                    value = formatVndCompact(net),
-                    valueColor = if (net >= 0L) MaterialTheme.colorScheme.primary else finance.expense,
-                    modifier = Modifier.weight(1f)
-                )
+            }
+        }
+
+        item(key = "comparison") {
+            OutlinedCard {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("So sánh ${if (showExpense) "chi tiêu" else "thu nhập"}$filterTitleSuffix", style = MaterialTheme.typography.titleMedium)
+                    fun pick(flow: CashFlow) = if (showExpense) flow.expense else flow.income
+                    ComparisonRow("Kỳ trước", controls.period.previous().describe(), pick(state.previous), pick(state.current), showExpense)
+                    if (controls.period.kind != PeriodKind.YEAR) {
+                        HorizontalDivider(color = finance.cardBorder)
+                        ComparisonRow("Cùng kỳ năm trước", controls.period.lastYear().describe(), pick(state.lastYear), pick(state.current), showExpense)
+                    }
+                    if (System.currentTimeMillis() < controls.period.until) {
+                        Text(
+                            "Kỳ này chưa kết thúc nên mức giảm có thể chỉ là tạm thời.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 
@@ -242,7 +205,7 @@ fun ReportsScreen(
                     if (breakdown.isEmpty()) {
                         EmptyStateCard(
                             title = "Chưa có số liệu phù hợp",
-                            subtitle = "Thử chọn danh mục khác hoặc thêm giao dịch mới trong tháng."
+                            subtitle = "Không có khoản ${if (showExpense) "chi" else "thu"} nào trong ${controls.period.describe()}. Thử kỳ khác hoặc ghi giao dịch mới."
                         )
                     } else {
                         DonutCategoryChart(
@@ -252,17 +215,17 @@ fun ReportsScreen(
                         )
                         Spacer(Modifier.height(18.dp))
                         breakdown.forEachIndexed { idx, item ->
-                            val percent = (item.share * 100f).roundToInt()
+                            val percent = percentOf(item.amount, totalAmount)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
+                                    .clickable(enabled = item.category.id != 0L) {
                                         if (item.category.isParent) {
-                                            onSelectParentCategory(item.category.id)
+                                            actions.onSelectParent(item.category.id)
                                         } else {
-                                            onSelectParentCategory(item.category.parentId)
-                                            onSelectSubcategory(item.category.id)
+                                            actions.onSelectParent(item.category.parentId)
+                                            actions.onSelectSubcategory(item.category.id)
                                         }
                                     }
                                     .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -294,21 +257,13 @@ fun ReportsScreen(
                                     val childNames = item.subcategoryBreakdown
                                         .filter { it.category.id != item.category.id }
                                         .joinToString(", ") { it.category.name }
-                                    val statusText = when (item.budgetStatus) {
-                                        BudgetAlertStatus.EXCEEDED -> "$percent% · Vượt ngân sách"
-                                        BudgetAlertStatus.WARNING -> "$percent% · Sắp vượt hạn mức"
-                                        else -> "$percent% · ${item.txCount} GD"
-                                    }
+                                    val statusText = "$percent% · ${item.txCount} GD"
                                     Text(
                                         text = if (childNames.isNotEmpty()) "$statusText · $childNames" else statusText,
                                         style = MaterialTheme.typography.labelSmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        color = when (item.budgetStatus) {
-                                            BudgetAlertStatus.EXCEEDED -> finance.expense
-                                            BudgetAlertStatus.WARNING -> finance.warning
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Text(
@@ -327,91 +282,106 @@ fun ReportsScreen(
             }
         }
 
-        // 6-Month Trend Bar Chart (filtered by active category!)
-        item(key = "trend_chart", contentType = "trend") {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, finance.cardBorder)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                ) {
-                    Text(
-                        text = "Xu hướng 6 tháng${filterTitleSuffix}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (uiState.hasActiveReportFilter) {
-                            "Biến động thu chi 6 tháng riêng cho danh mục đã chọn"
-                        } else {
-                            "So sánh dòng tiền vào và ra theo từng tháng"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    MonthlyTrendBarChart(points = uiState.reportTrendPoints)
+        if (state.periodTrend.isNotEmpty()) {
+            item(key = "period_trend") {
+                OutlinedCard {
+                    Column(Modifier.padding(18.dp)) {
+                        Text(
+                            (if (controls.period.days <= 62) "Diễn biến theo ngày" else "Diễn biến theo tháng") + filterTitleSuffix,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        if (state.periodTrend.all { it.income == 0L && it.expense == 0L }) EmptyPlotText()
+                        else FlowBarChart(state.periodTrend, "Biểu đồ thu chi trong ${controls.period.describe()}")
+                    }
                 }
             }
         }
 
-        // Matching transactions list right in Reports when a category filter is active!
-        if (uiState.hasActiveReportFilter && uiState.reportFilteredTransactions.isNotEmpty()) {
-            item(key = "report_tx_list", contentType = "tx_list") {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, finance.cardBorder)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Giao dịch thuộc${filterTitleSuffix}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${uiState.reportFilteredTransactions.size} GD",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+        item(key = "month_trend") {
+            OutlinedCard {
+                Column(Modifier.padding(18.dp)) {
+                    Text("Dòng tiền theo tháng$filterTitleSuffix", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(6, 12).forEach { months ->
+                            AppChip("$months tháng", controls.trendMonths == months, { actions.onTrendMonths(months) }, Modifier.testTag("reports_trend_$months"))
                         }
-                        HorizontalDivider(color = finance.cardBorder)
-                        uiState.reportFilteredTransactions.forEachIndexed { idx, tx ->
-                            val cat = tx.categoryId?.let { uiState.categoryMap[it] }
-                            val parentCat = cat?.parentId?.let { uiState.categoryMap[it] }
-                            TransactionRow(
-                                transaction = tx,
-                                category = cat,
-                                parentCategory = parentCat,
-                                wallet = uiState.walletMap[tx.walletId],
-                                toWallet = tx.toWalletId?.let { uiState.walletMap[it] },
-                                showDate = true,
-                                onClick = { onTransactionClick(tx) }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    if (state.monthTrend.all { it.income == 0L && it.expense == 0L }) EmptyPlotText()
+                    else FlowBarChart(state.monthTrend, "Biểu đồ thu chi ${controls.trendMonths} tháng")
+                }
+            }
+        }
+
+        if (!controls.hasCategoryFilter && state.wallets.isNotEmpty()) {
+            item(key = "wallets") {
+                // A share only makes sense among positive amounts; debts are listed but not counted in.
+                val assets = state.wallets.sumOf { it.balance.coerceAtLeast(0L) }
+                OutlinedCard {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Phân bổ tài sản theo ví hiện tại", style = MaterialTheme.typography.titleMedium)
+                        state.wallets.sortedByDescending { it.balance }.forEach { wallet ->
+                            ShareBar(
+                                wallet.name, if (hideBalance) "•••••" else formatVnd(wallet.balance),
+                                percentOf(wallet.balance.coerceAtLeast(0L), assets)
                             )
-                            if (idx < uiState.reportFilteredTransactions.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 72.dp, end = 16.dp),
-                                    color = finance.cardBorder
-                                )
-                            }
                         }
                     }
                 }
             }
         }
+
+        if (controls.hasCategoryFilter && state.transactions.isNotEmpty()) {
+            item(key = "transactions_title") {
+                Text("Giao dịch thuộc$filterTitleSuffix (${state.transactions.size})", style = MaterialTheme.typography.titleMedium)
+            }
+            items(state.transactions, key = { "tx_${it.id}" }, contentType = { "tx" }) { tx ->
+                val category = tx.categoryId?.let { state.categoryMap[it] }
+                OutlinedCard {
+                    TransactionRow(
+                        transaction = tx, category = category, parentCategory = category?.parentId?.let { state.categoryMap[it] },
+                        wallet = state.walletMap[tx.walletId], toWallet = null, showDate = true, onClick = { actions.onTransactionClick(tx) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyPlotText() = Text(
+    "Chưa có khoản thu chi nào trong khoảng thời gian này.",
+    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+)
+
+@Composable
+private fun ComparisonRow(title: String, period: String, before: Long, now: Long, isExpense: Boolean) {
+    val finance = AppTheme.financeColors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                "$period: ${if (before == 0L) "không có dữ liệu" else formatVnd(before)}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        val change = InsightCalculator.percentChange(before, now)
+        val worse = change != null && change != 0 && (change > 0) == isExpense
+        Text(
+            when {
+                change == null -> "–"
+                change == 0 -> "Không đổi"
+                change > 0 -> "▲ Tăng $change%"
+                else -> "▼ Giảm ${-change}%"
+            },
+            fontWeight = FontWeight.Bold,
+            color = when {
+                change == null || change == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+                worse -> finance.expense
+                else -> finance.income
+            }
+        )
     }
 }
 
@@ -436,16 +406,10 @@ private fun MetricTile(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = valueColor,
-                maxLines = 1
-            )
+            AmountText(value, MaterialTheme.typography.titleMedium, valueColor)
         }
     }
 }

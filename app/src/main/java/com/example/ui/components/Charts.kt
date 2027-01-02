@@ -1,9 +1,29 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.layout.padding
+import kotlin.math.ceil
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import com.example.ui.util.formatVnd
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BudgetAlertStatus
 import com.example.ui.state.CategoryBreakdown
-import com.example.ui.state.MonthlyTrendPoint
+import com.example.ui.state.FlowPoint
 import com.example.ui.theme.AppTheme
 import com.example.ui.util.colorFromHexLong
 import com.example.ui.util.formatVndCompact
@@ -175,94 +195,109 @@ fun DonutCategoryChart(
     }
 }
 
+/**
+ * Income next to expense over time. Tapping a group shows its exact numbers; without a selection the
+ * line above the plot explains that. Income is always the left bar, so colour is not the only cue.
+ */
 @Composable
-fun MonthlyTrendBarChart(
-    points: List<MonthlyTrendPoint>,
-    modifier: Modifier = Modifier
-) {
+fun FlowBarChart(points: List<FlowPoint>, description: String, modifier: Modifier = Modifier) {
     val finance = AppTheme.financeColors
-    val incomeColor = finance.income
-    val expenseColor = finance.expense
     val gridColor = MaterialTheme.colorScheme.outlineVariant
-    val animFactor by animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = tween(650, easing = FastOutSlowInEasing),
-        label = "bar_anim"
-    )
-
-    val maxVal = max(
-        1L,
-        points.maxOfOrNull { max(it.income, it.expense) } ?: 1L
-    )
+    val highlight = MaterialTheme.colorScheme.surfaceVariant
+    var selected by remember(points) { mutableStateOf<Int?>(null) }
+    val maxVal = max(1L, points.maxOfOrNull { max(it.income, it.expense) } ?: 1L)
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LegendDot(color = incomeColor, label = "Thu nhập")
-            LegendDot(color = expenseColor, label = "Chi tiêu")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            LegendDot(color = finance.chartIncome, label = "Thu nhập (trái)")
+            LegendDot(color = finance.chartExpense, label = "Chi tiêu (phải)")
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = selected?.let { points.getOrNull(it) }
+                ?.let { "${it.title}: thu ${formatVnd(it.income)} · chi ${formatVnd(it.expense)}" }
+                ?: "Cao nhất ${formatVndCompact(maxVal)} · chạm vào cột để xem số liệu",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (selected == null) FontWeight.Normal else FontWeight.SemiBold,
+            color = if (selected == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        )
+        Spacer(Modifier.height(10.dp))
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(150.dp)
+                .pointerInput(points) {
+                    detectTapGestures { tap ->
+                        val index = (tap.x / size.width * points.size).toInt().coerceIn(0, points.lastIndex.coerceAtLeast(0))
+                        selected = if (selected == index || points.isEmpty()) null else index
+                    }
+                }
+                .semantics {
+                    contentDescription = description + points.filter { it.income > 0L || it.expense > 0L }.take(12)
+                        .joinToString(". ", prefix = ". ") { "${it.title}: thu ${formatVnd(it.income)}, chi ${formatVnd(it.expense)}" }
+                }
         ) {
-            val h = size.height
-            val w = size.width
-            // Horizontal guide lines
-            for (i in 0..2) {
-                val y = h * (i / 2f)
-                drawLine(
-                    color = gridColor,
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
             if (points.isEmpty()) return@Canvas
-            val groupWidth = w / points.size
-            val barWidth = (groupWidth * 0.24f).coerceAtMost(14.dp.toPx())
-            val gap = 4.dp.toPx()
-
-            points.forEachIndexed { index, pt ->
-                val centerX = groupWidth * index + groupWidth / 2f
-                val incHeight = (pt.income.toFloat() / maxVal.toFloat()) * h * animFactor
-                val expHeight = (pt.expense.toFloat() / maxVal.toFloat()) * h * animFactor
-                val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-
-                if (incHeight > 0f) {
-                    drawRoundRect(
-                        color = incomeColor,
-                        topLeft = Offset(centerX - barWidth - gap / 2f, h - incHeight),
-                        size = Size(barWidth, incHeight),
-                        cornerRadius = corner
-                    )
-                }
-                if (expHeight > 0f) {
-                    drawRoundRect(
-                        color = expenseColor,
-                        topLeft = Offset(centerX + gap / 2f, h - expHeight),
-                        size = Size(barWidth, expHeight),
-                        cornerRadius = corner
-                    )
-                }
+            val groupWidth = size.width / points.size
+            selected?.let { drawRect(highlight, Offset(groupWidth * it, 0f), Size(groupWidth, size.height)) }
+            for (i in 0..2) {
+                val y = size.height * i / 2f
+                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            points.forEach { pt ->
-                Text(
-                    text = pt.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            val gap = (groupWidth * 0.08f).coerceAtMost(2.dp.toPx())
+            val barWidth = (groupWidth * 0.36f).coerceAtMost(14.dp.toPx())
+            fun bar(value: Long, left: Float, color: Color) {
+                if (value <= 0L) return
+                val height = (value.toFloat() / maxVal * size.height).coerceAtLeast(1.5.dp.toPx())
+                val radius = CornerRadius(minOf(4.dp.toPx(), barWidth / 2f))
+                // Rounded only at the data end; the base sits flat on the axis.
+                drawPath(
+                    Path().apply {
+                        addRoundRect(
+                            RoundRect(left, size.height - height, left + barWidth, size.height, topLeftCornerRadius = radius, topRightCornerRadius = radius)
+                        )
+                    },
+                    color
                 )
             }
+            points.forEachIndexed { index, point ->
+                val center = groupWidth * index + groupWidth / 2f
+                bar(point.income, center - gap / 2f - barWidth, finance.chartIncome)
+                bar(point.expense, center + gap / 2f, finance.chartExpense)
+            }
         }
+        val measurer = rememberTextMeasurer()
+        val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val labelHeight = with(LocalDensity.current) { (labelStyle.fontSize * 1.6f).toDp() }
+        Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(labelHeight)) {
+            if (points.isEmpty()) return@Canvas
+            val labels = points.map { measurer.measure(it.label, labelStyle, maxLines = 1, softWrap = false) }
+            val groupWidth = size.width / points.size
+            // Show as many labels as fit without touching; the others are found by tapping their bar.
+            val needed = labels.maxOf { it.size.width } + 8.dp.toPx()
+            val every = ceil(needed / groupWidth).toInt().coerceAtLeast(1)
+            for (index in points.indices step every) {
+                val width = labels[index].size.width
+                val left = (groupWidth * (index + 0.5f) - width / 2f).coerceIn(0f, max(0f, size.width - width))
+                drawText(labels[index], topLeft = Offset(left, 0f))
+            }
+        }
+    }
+}
+
+/** One hue per wallet would say nothing its name does not already say, so length alone carries the value. */
+@Composable
+fun ShareBar(label: String, valueText: String, percent: Int, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(8.dp))
+            Text("$valueText · $percent%", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        }
+        LinearProgressIndicator(
+            progress = { percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth(), gapSize = 0.dp, drawStopIndicator = {}
+        )
     }
 }
 
