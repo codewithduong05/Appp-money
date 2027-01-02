@@ -2,113 +2,415 @@
   "entities": {
     "BackupMeta": {
       "title": "BackupMeta",
-      "description": "Metadata describing the user's latest cloud backup snapshot for restore and device transfer.",
+      "description": "Points at the active backup snapshot. Written last, after every record was confirmed by the server.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID owning this backup." },
-        "deviceName": { "type": "string", "description": "Model name of the device that uploaded the backup." },
-        "walletCount": { "type": "integer", "description": "Number of wallets in the backup." },
-        "categoryCount": { "type": "integer", "description": "Number of parent and child categories in the backup." },
-        "transactionCount": { "type": "integer", "description": "Number of transactions in the backup." },
-        "budgetCount": { "type": "integer", "description": "Number of budgets in the backup." },
-        "appSchemaVersion": { "type": "integer", "description": "Local Room schema version." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this backup."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Model name of the device that uploaded the backup."
+        },
+        "walletCount": {
+          "type": "integer",
+          "description": "Number of wallets in the backup."
+        },
+        "categoryCount": {
+          "type": "integer",
+          "description": "Number of parent and child categories in the backup."
+        },
+        "transactionCount": {
+          "type": "integer",
+          "description": "Number of transactions in the backup."
+        },
+        "budgetCount": {
+          "type": "integer",
+          "description": "Number of budgets in the backup."
+        },
+        "appSchemaVersion": {
+          "type": "integer",
+          "description": "Local Room schema version."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "snapshotId": {
+          "type": "string",
+          "description": "Backup this record belongs to. Absent in backups made before 2.0."
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "recurringCount": {
+          "type": "integer"
+        },
+        "goalCount": {
+          "type": "integer"
+        },
+        "templateCount": {
+          "type": "integer"
+        }
       },
-      "required": ["userId", "deviceName", "walletCount", "categoryCount", "transactionCount", "budgetCount", "appSchemaVersion", "createdAt", "updatedAt"]
+      "required": [
+        "userId",
+        "deviceName",
+        "walletCount",
+        "categoryCount",
+        "transactionCount",
+        "budgetCount",
+        "appSchemaVersion",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "WalletBackup": {
       "title": "WalletBackup",
       "description": "Cloud snapshot of a user's wallet.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "localId": { "type": "integer" },
-        "name": { "type": "string" },
-        "balance": { "type": "integer" },
-        "iconKey": { "type": "string" },
-        "colorHex": { "type": "integer" },
-        "defaultWallet": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+        "userId": {
+          "type": "string"
+        },
+        "localId": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "balance": {
+          "type": "integer"
+        },
+        "iconKey": {
+          "type": "string"
+        },
+        "colorHex": {
+          "type": "integer"
+        },
+        "defaultWallet": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "snapshotId": {
+          "type": "string",
+          "description": "Backup this record belongs to. Absent in backups made before 2.0."
+        },
+        "syncId": {
+          "type": "string",
+          "description": "Stable record id shared with the sync ledger."
+        },
+        "openingBalance": {
+          "type": "integer",
+          "description": "balance = openingBalance + ledger."
+        }
       },
-      "required": ["userId", "localId", "name", "balance", "iconKey", "colorHex", "defaultWallet", "createdAt", "updatedAt"]
+      "required": [
+        "userId",
+        "localId",
+        "name",
+        "balance",
+        "iconKey",
+        "colorHex",
+        "defaultWallet",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "CategoryBackup": {
       "title": "CategoryBackup",
       "description": "Cloud snapshot of a parent or child category.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "localId": { "type": "integer" },
-        "name": { "type": "string" },
-        "type": { "type": "string", "enum": ["EXPENSE", "INCOME"] },
-        "iconKey": { "type": "string" },
-        "colorHex": { "type": "integer" },
-        "parentLocalId": { "type": "integer", "description": "Optional parent category localId for subcategories." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+        "userId": {
+          "type": "string"
+        },
+        "localId": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "EXPENSE",
+            "INCOME"
+          ]
+        },
+        "iconKey": {
+          "type": "string"
+        },
+        "colorHex": {
+          "type": "integer"
+        },
+        "parentLocalId": {
+          "type": "integer",
+          "description": "Optional parent category localId for subcategories."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "snapshotId": {
+          "type": "string",
+          "description": "Backup this record belongs to. Absent in backups made before 2.0."
+        },
+        "syncId": {
+          "type": "string",
+          "description": "Stable record id shared with the sync ledger."
+        }
       },
-      "required": ["userId", "localId", "name", "type", "iconKey", "colorHex", "createdAt", "updatedAt"]
+      "required": [
+        "userId",
+        "localId",
+        "name",
+        "type",
+        "iconKey",
+        "colorHex",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "TransactionBackup": {
       "title": "TransactionBackup",
       "description": "Cloud snapshot of a financial transaction.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "localId": { "type": "integer" },
-        "walletLocalId": { "type": "integer" },
-        "toWalletLocalId": { "type": "integer" },
-        "categoryLocalId": { "type": "integer" },
-        "type": { "type": "string", "enum": ["EXPENSE", "INCOME", "TRANSFER"] },
-        "amount": { "type": "integer" },
-        "note": { "type": "string" },
-        "timestamp": { "type": "integer" },
-        "yearMonth": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+        "userId": {
+          "type": "string"
+        },
+        "localId": {
+          "type": "integer"
+        },
+        "walletLocalId": {
+          "type": "integer"
+        },
+        "toWalletLocalId": {
+          "type": "integer"
+        },
+        "categoryLocalId": {
+          "type": "integer"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "EXPENSE",
+            "INCOME",
+            "TRANSFER"
+          ]
+        },
+        "amount": {
+          "type": "integer"
+        },
+        "note": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "integer"
+        },
+        "yearMonth": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "snapshotId": {
+          "type": "string",
+          "description": "Backup this record belongs to. Absent in backups made before 2.0."
+        },
+        "syncId": {
+          "type": "string",
+          "description": "Stable record id shared with the sync ledger."
+        }
       },
-      "required": ["userId", "localId", "walletLocalId", "type", "amount", "note", "timestamp", "yearMonth", "createdAt", "updatedAt"]
+      "required": [
+        "userId",
+        "localId",
+        "walletLocalId",
+        "type",
+        "amount",
+        "note",
+        "timestamp",
+        "yearMonth",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "BudgetBackup": {
       "title": "BudgetBackup",
       "description": "Cloud snapshot of a monthly category budget.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "localId": { "type": "integer" },
-        "categoryLocalId": { "type": "integer" },
-        "yearMonth": { "type": "string" },
-        "limitAmount": { "type": "integer" },
-        "alertThresholdPercent": { "type": "integer" },
-        "alertsEnabled": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+        "userId": {
+          "type": "string"
+        },
+        "localId": {
+          "type": "integer"
+        },
+        "categoryLocalId": {
+          "type": "integer"
+        },
+        "yearMonth": {
+          "type": "string"
+        },
+        "limitAmount": {
+          "type": "integer"
+        },
+        "alertThresholdPercent": {
+          "type": "integer"
+        },
+        "alertsEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "snapshotId": {
+          "type": "string",
+          "description": "Backup this record belongs to. Absent in backups made before 2.0."
+        },
+        "syncId": {
+          "type": "string",
+          "description": "Stable record id shared with the sync ledger."
+        }
       },
-      "required": ["userId", "localId", "categoryLocalId", "yearMonth", "limitAmount", "alertThresholdPercent", "alertsEnabled", "createdAt", "updatedAt"]
+      "required": [
+        "userId",
+        "localId",
+        "categoryLocalId",
+        "yearMonth",
+        "limitAmount",
+        "alertThresholdPercent",
+        "alertsEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LedgerRecord": {
+      "title": "LedgerRecord",
+      "description": "One synchronized record. Each accepted write raises rev by exactly one; deletions are kept as tombstones.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "WALLET",
+            "CATEGORY",
+            "TRANSACTION",
+            "BUDGET",
+            "RECURRING",
+            "GOAL",
+            "TEMPLATE"
+          ]
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "object"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "clientUpdatedAt": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "kind",
+        "rev",
+        "deleted",
+        "data",
+        "deviceId",
+        "clientUpdatedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}/meta/{metaId}": {
-      "schema": { "$ref": "#/entities/BackupMeta" },
+      "schema": {
+        "$ref": "#/entities/BackupMeta"
+      },
       "description": "User-scoped backup summary document."
     },
     "/users/{userId}/wallets/{walletId}": {
-      "schema": { "$ref": "#/entities/WalletBackup" },
+      "schema": {
+        "$ref": "#/entities/WalletBackup"
+      },
       "description": "User-scoped wallet snapshots."
     },
     "/users/{userId}/categories/{categoryId}": {
-      "schema": { "$ref": "#/entities/CategoryBackup" },
+      "schema": {
+        "$ref": "#/entities/CategoryBackup"
+      },
       "description": "User-scoped parent and child category snapshots."
     },
     "/users/{userId}/transactions/{transactionId}": {
-      "schema": { "$ref": "#/entities/TransactionBackup" },
+      "schema": {
+        "$ref": "#/entities/TransactionBackup"
+      },
       "description": "User-scoped transaction snapshots."
     },
     "/users/{userId}/budgets/{budgetId}": {
-      "schema": { "$ref": "#/entities/BudgetBackup" },
+      "schema": {
+        "$ref": "#/entities/BudgetBackup"
+      },
       "description": "User-scoped monthly budget snapshots."
+    },
+    "/users/{userId}/ledger/{syncId}": {
+      "schema": {
+        "$ref": "#/entities/LedgerRecord"
+      },
+      "description": "Two-way sync ledger; one document per record, including tombstones."
     }
   }
 }
