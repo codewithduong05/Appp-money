@@ -45,6 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BudgetAlertStatus
 import com.example.data.model.CategoryEntity
+import androidx.compose.material.icons.rounded.ContentCopy
+import com.example.ui.components.ActionRow
+import com.example.ui.components.OutlinedCard
 import com.example.ui.components.BudgetArcGauge
 import com.example.ui.components.BudgetProgressBar
 import com.example.ui.components.BudgetStatusBadge
@@ -65,6 +68,7 @@ fun BudgetsScreen(
     onStepMonth: (Int) -> Unit,
     onFilterChange: (BudgetFilter) -> Unit,
     onAddBudgetClick: () -> Unit,
+    onCopyPrevious: () -> Unit,
     onSetBudgetForCategory: (CategoryEntity) -> Unit,
     onBudgetCardClick: (BudgetProgress) -> Unit,
     modifier: Modifier = Modifier
@@ -117,6 +121,17 @@ fun BudgetsScreen(
                 onPrevious = { onStepMonth(-1) },
                 onNext = { onStepMonth(1) }
             )
+        }
+
+        if (uiState.canCopyBudgets) {
+            item(key = "copy_previous") {
+                OutlinedCard {
+                    ActionRow(
+                        Icons.Rounded.ContentCopy, "Sao chép từ tháng trước", "Chỉ thêm các hạn mức tháng này chưa có",
+                        onCopyPrevious, Modifier.testTag("budget_copy_previous")
+                    )
+                }
+            }
         }
 
         // Overall Budget Overview Card with Arc Gauge

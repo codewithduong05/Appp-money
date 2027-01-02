@@ -7,14 +7,20 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.dao.FinanceDao
+import com.example.data.dao.SyncDao
+import com.example.data.dao.WALLET_LEDGER_DELTA_SQL
 import com.example.data.model.BudgetEntity
 import com.example.data.model.CategoryEntity
 import com.example.data.model.CategoryType
+import com.example.data.model.RecurringRuleEntity
+import com.example.data.model.SavingsGoalEntity
+import com.example.data.model.SyncConflictEntity
+import com.example.data.model.SyncRecordEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.data.model.TxTemplateEntity
 import com.example.data.model.WalletEntity
-import com.example.ui.util.yearMonthFromCalendar
-import com.example.ui.util.yearMonthOffset
+import com.example.domain.AppTime
 import java.util.Calendar
 
 @Database(
@@ -22,15 +28,23 @@ import java.util.Calendar
         WalletEntity::class,
         CategoryEntity::class,
         TransactionEntity::class,
-        BudgetEntity::class
+        BudgetEntity::class,
+        RecurringRuleEntity::class,
+        SavingsGoalEntity::class,
+        TxTemplateEntity::class,
+        SyncRecordEntity::class,
+        SyncConflictEntity::class
     ],
-    version = 2,
-    exportSchema = false
+    version = AppDatabase.SCHEMA_VERSION,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
+        const val SCHEMA_VERSION = 3
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -41,6 +55,42 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Additive only: no row is deleted and every wallet keeps exactly the balance it shows today.
+         * The part of a balance that no transaction explains becomes the wallet's opening balance.
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE wallets ADD COLUMN openingBalance INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_transactions_toWalletId ON transactions(toWalletId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_transactions_timestamp ON transactions(timestamp)")
+                // Earlier versions derived the month from the phone's timezone at save time.
+                db.execSQL("UPDATE transactions SET yearMonth = strftime('%Y-%m', timestamp / 1000, 'unixepoch', '+7 hours')")
+                db.execSQL("UPDATE wallets SET openingBalance = balance - $WALLET_LEDGER_DELTA_SQL")
+
+                db.execSQL("CREATE TABLE IF NOT EXISTS recurring_rules (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, type TEXT NOT NULL, walletId INTEGER NOT NULL, toWalletId INTEGER, categoryId INTEGER, amount INTEGER NOT NULL, note TEXT NOT NULL, unit TEXT NOT NULL, interval INTEGER NOT NULL, startAt INTEGER NOT NULL, nextDueAt INTEGER NOT NULL, endAt INTEGER, isActive INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_recurring_rules_nextDueAt ON recurring_rules(nextDueAt)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS savings_goals (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, targetAmount INTEGER NOT NULL, savedAmount INTEGER NOT NULL, startAt INTEGER NOT NULL, deadline INTEGER, walletId INTEGER, note TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS tx_templates (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, amount INTEGER NOT NULL, walletId INTEGER NOT NULL, toWalletId INTEGER, categoryId INTEGER, note TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_conflicts (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, kind TEXT NOT NULL, syncId TEXT NOT NULL, summary TEXT NOT NULL, resolution TEXT NOT NULL, discardedJson TEXT, createdAt INTEGER NOT NULL, acknowledged INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_records (kind TEXT NOT NULL, localId INTEGER NOT NULL, syncId TEXT NOT NULL, state TEXT NOT NULL, baseRev INTEGER NOT NULL, deleted INTEGER NOT NULL, updatedAt INTEGER NOT NULL, lastError TEXT, PRIMARY KEY(kind, localId))")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_sync_records_syncId ON sync_records(syncId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_records_state ON sync_records(state)")
+
+                val now = System.currentTimeMillis()
+                listOf(
+                    "WALLET" to "wallets",
+                    "CATEGORY" to "categories",
+                    "TRANSACTION" to "transactions",
+                    "BUDGET" to "budgets"
+                ).forEach { (kind, table) ->
+                    db.execSQL("INSERT INTO sync_records (kind, localId, syncId, state, baseRev, deleted, updatedAt, lastError) SELECT '$kind', id, lower(hex(randomblob(16))), 'PENDING', 0, 0, $now, NULL FROM $table")
+                }
+            }
+        }
+
+        internal val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -48,7 +98,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "so_thu_chi.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(*MIGRATIONS)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -57,89 +107,21 @@ abstract class AppDatabase : RoomDatabase() {
 }
 
 object SeedDataProvider {
+    /**
+     * A new install starts with usable categories and one empty cash wallet, never with invented
+     * balances or transactions. The sample data set is only loaded when the user asks for it.
+     */
     suspend fun seedIfEmpty(dao: FinanceDao) {
-        if (dao.countCategories() == 0) {
-            seedSampleData(dao)
-        } else if (dao.countSubcategories() == 0) {
-            // Upgrade existing v1 local installs cleanly with default subcategories under matching parents
-            seedDefaultSubcategoriesForExistingParents(dao)
-        }
-    }
-
-    suspend fun resetAndSeed(dao: FinanceDao) {
-        dao.clearTransactions()
-        dao.clearBudgets()
-        dao.clearWallets()
-        dao.clearCategories()
-        seedSampleData(dao)
-    }
-
-    private suspend fun seedDefaultSubcategoriesForExistingParents(dao: FinanceDao) {
-        val parents = dao.getAllCategoriesList().filter { it.parentId == null }
-        val byName = parents.associateBy { it.name }
-        val childrenToInsert = mutableListOf<CategoryEntity>()
-
-        fun addChildren(parentName: String, defs: List<Pair<String, String>>) {
-            val parent = byName[parentName] ?: return
-            defs.forEach { (childName, iconKey) ->
-                childrenToInsert.add(
-                    CategoryEntity(
-                        name = childName,
-                        type = parent.type,
-                        iconKey = iconKey,
-                        colorHex = parent.colorHex,
-                        parentId = parent.id
-                    )
-                )
-            }
-        }
-
-        addChildren("Ăn uống", listOf("Đi chợ / Siêu thị" to "shopping", "Ăn ngoài" to "food", "Cơm trưa" to "food", "Đồ ăn vặt" to "coffee"))
-        addChildren("Cà phê & Trà", listOf("Cà phê sáng" to "coffee", "Trà sữa & Nước ép" to "coffee"))
-        addChildren("Di chuyển", listOf("Xăng xe" to "transport", "Gửi xe" to "transport", "Grab / Taxi" to "transport"))
-        addChildren("Mua sắm", listOf("Quần áo" to "shopping", "Gia dụng" to "home", "Công nghệ" to "ewallet"))
-        addChildren("Hóa đơn & Nhà ở", listOf("Tiền thuê nhà" to "home", "Điện & Nước" to "bills", "Internet" to "bills"))
-        addChildren("Giải trí", listOf("Xem phim" to "entertainment", "Du lịch" to "transport"))
-        addChildren("Sức khỏe", listOf("Thuốc men" to "health", "Khám bệnh" to "health"))
-        addChildren("Giáo dục", listOf("Sách & Tài liệu" to "education", "Khóa học" to "education"))
-        addChildren("Lương", listOf("Lương chính" to "salary", "Làm thêm giờ" to "salary"))
-        addChildren("Thưởng", listOf("Thưởng dự án" to "bonus", "Thưởng lễ" to "bonus"))
-
-        if (childrenToInsert.isNotEmpty()) {
-            dao.insertCategories(childrenToInsert)
-        }
-    }
-
-    private suspend fun seedSampleData(dao: FinanceDao) {
-        val walletIds = dao.insertWallets(
-            listOf(
-                WalletEntity(
-                    name = "Tiền mặt",
-                    balance = 3_450_000L,
-                    iconKey = "cash",
-                    colorHex = 0xFF0D7A5F,
-                    isDefault = true
-                ),
-                WalletEntity(
-                    name = "Vietcombank",
-                    balance = 18_750_000L,
-                    iconKey = "bank",
-                    colorHex = 0xFF1D68A8,
-                    isDefault = false
-                ),
-                WalletEntity(
-                    name = "Ví MoMo",
-                    balance = 2_180_000L,
-                    iconKey = "ewallet",
-                    colorHex = 0xFFB83280,
-                    isDefault = false
-                )
-            )
+        if (dao.countCategories() != 0 || dao.countWallets() != 0) return
+        dao.insertWallet(
+            WalletEntity(name = "Tiền mặt", balance = 0L, iconKey = "cash", colorHex = 0xFF0D7A5F, isDefault = true)
         )
-        val cashId = walletIds[0]
-        val bankId = walletIds[1]
-        val momoId = walletIds[2]
+        seedDefaultCategories(dao)
+    }
 
+    private class DefaultCategories(val expense: List<Long>, val income: List<Long>, val children: List<Long>)
+
+    private suspend fun seedDefaultCategories(dao: FinanceDao): DefaultCategories {
         // Parent categories
         val expenseParents = listOf(
             CategoryEntity(name = "Ăn uống", type = CategoryType.EXPENSE.name, iconKey = "food", colorHex = 0xFFE86A33),
@@ -171,7 +153,6 @@ object SeedDataProvider {
 
         val salaryId = incIds[0]
         val bonusId = incIds[1]
-        val bizId = incIds[2]
 
         // Subcategories under parents
         val subIds = dao.insertCategories(
@@ -210,6 +191,46 @@ object SeedDataProvider {
                 CategoryEntity(name = "Thưởng lễ", type = CategoryType.INCOME.name, iconKey = "bonus", colorHex = 0xFFD99416, parentId = bonusId)
             )
         )
+        return DefaultCategories(expIds, incIds, subIds)
+    }
+
+    suspend fun seedSampleData(dao: FinanceDao) {
+        val walletIds = dao.insertWallets(
+            listOf(
+                WalletEntity(
+                    name = "Tiền mặt",
+                    balance = 3_450_000L,
+                    iconKey = "cash",
+                    colorHex = 0xFF0D7A5F,
+                    isDefault = true
+                ),
+                WalletEntity(
+                    name = "Vietcombank",
+                    balance = 18_750_000L,
+                    iconKey = "bank",
+                    colorHex = 0xFF1D68A8,
+                    isDefault = false
+                ),
+                WalletEntity(
+                    name = "Ví MoMo",
+                    balance = 2_180_000L,
+                    iconKey = "ewallet",
+                    colorHex = 0xFFB83280,
+                    isDefault = false
+                )
+            )
+        )
+        val cashId = walletIds[0]
+        val bankId = walletIds[1]
+        val momoId = walletIds[2]
+
+        val defaults = seedDefaultCategories(dao)
+        val foodId = defaults.expense[0]
+        val coffeeId = defaults.expense[1]
+        val transportId = defaults.expense[2]
+        val shoppingId = defaults.expense[3]
+        val billsId = defaults.expense[4]
+        val subIds = defaults.children
 
         val groceryId = subIds[0]
         val dineOutId = subIds[1]
@@ -226,11 +247,10 @@ object SeedDataProvider {
         val mainSalaryId = subIds[21]
         val projectBonusId = subIds[23]
 
-        val now = Calendar.getInstance()
-        val currentYm = yearMonthFromCalendar(now)
+        val currentYm = AppTime.yearMonth(System.currentTimeMillis())
 
         fun timestampInMonth(monthOffset: Int, dayAgoOrDay: Int, hour: Int, exactDayOfMonth: Boolean = false): Long {
-            val cal = Calendar.getInstance()
+            val cal = AppTime.calendar()
             cal.set(Calendar.MINUTE, 0)
             cal.set(Calendar.SECOND, 0)
             cal.set(Calendar.MILLISECOND, 0)
@@ -385,7 +405,7 @@ object SeedDataProvider {
             Triple(-5, 20_800_000L, 13_100_000L)
         )
         for ((offset, inc, exp) in historyData) {
-            val ym = yearMonthOffset(currentYm, offset)
+            val ym = AppTime.addMonths(currentYm, offset)
             transactions.add(
                 TransactionEntity(
                     walletId = bankId,
@@ -402,7 +422,7 @@ object SeedDataProvider {
                     walletId = bankId,
                     categoryId = rentId,
                     type = TransactionType.EXPENSE.name,
-                    amount = (exp * 0.4).toLong(),
+                    amount = exp * 40 / 100,
                     note = "Chi phí sinh hoạt cố định",
                     timestamp = timestampInMonth(offset, 6, 10),
                     yearMonth = ym
@@ -413,7 +433,7 @@ object SeedDataProvider {
                     walletId = cashId,
                     categoryId = groceryId,
                     type = TransactionType.EXPENSE.name,
-                    amount = (exp * 0.35).toLong(),
+                    amount = exp * 35 / 100,
                     note = "Ăn uống trong tháng",
                     timestamp = timestampInMonth(offset, 14, 12),
                     yearMonth = ym
@@ -422,9 +442,9 @@ object SeedDataProvider {
             transactions.add(
                 TransactionEntity(
                     walletId = momoId,
-                    categoryId = if (offset % 2 == 0) bizId else clothesId,
+                    categoryId = if (offset % 2 == 0) electricId else clothesId,
                     type = TransactionType.EXPENSE.name,
-                    amount = (exp * 0.25).toLong(),
+                    amount = exp * 25 / 100,
                     note = "Mua sắm & tiện ích",
                     timestamp = timestampInMonth(offset, 20, 18),
                     yearMonth = ym
@@ -432,6 +452,8 @@ object SeedDataProvider {
             )
         }
         dao.insertTransactions(transactions)
+        // The sample balances are "current" balances, so the opening balance is whatever remains.
+        dao.deriveOpeningBalances()
 
         // Budgets on parent categories automatically roll up subcategory spending!
         // Plus one subcategory budget example (Cà phê sáng) showing granular tracking!

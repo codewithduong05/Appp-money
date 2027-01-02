@@ -2,6 +2,36 @@ package com.example
 
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.data.model.RecurringRuleEntity
+import com.example.data.model.SavingsGoalEntity
+import com.example.data.sync.LinkMode
+import com.example.domain.AppTime
+import com.example.ui.screens.ReportsActions
+import com.example.ui.sheets.AccountActions
+import com.example.ui.sheets.AccountSheet
+import com.example.ui.sheets.DashboardSettingsSheet
+import com.example.ui.sheets.GoalEditorSheet
+import com.example.ui.sheets.GoalsSheet
+import com.example.ui.sheets.ImportPreviewDialog
+import com.example.ui.sheets.RecurringEditorSheet
+import com.example.ui.sheets.RecurringSheet
+import com.example.ui.sheets.SafetyCopiesSheet
+import com.example.ui.sheets.SettingsDestination
+import com.example.ui.sheets.SettingsSheet
+import com.example.ui.sheets.TemplatesSheet
+import com.example.ui.sheets.TransactionDetailSheet
+import com.example.ui.sheets.WalletDetailSheet
+import com.example.ui.viewmodel.AccountViewModel
+import com.example.ui.viewmodel.CloudTask
+import com.example.ui.viewmodel.ExportFormat
+import com.example.ui.viewmodel.ReportsViewModel
+import com.example.ui.viewmodel.ToolsViewModel
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -44,7 +74,6 @@ import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FloatingActionButton
@@ -69,7 +98,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,13 +107,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.cloud.CloudBackupRepository
-import com.example.data.cloud.attemptAutoSignIn
-import com.example.data.cloud.signOutGoogle
-import com.example.data.db.AppDatabase
 import com.example.data.model.BudgetAlertStatus
 import com.example.data.model.BudgetEntity
 import com.example.data.model.CategoryEntity
@@ -94,7 +117,6 @@ import com.example.data.model.TransactionType
 import com.example.data.model.WalletEntity
 import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.UserPreferences
-import com.example.data.repository.FinanceRepository
 import com.example.ui.screens.BudgetsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ReportsScreen
@@ -102,7 +124,6 @@ import com.example.ui.screens.TransactionsScreen
 import com.example.ui.sheets.BudgetDetailSheet
 import com.example.ui.sheets.BudgetEditorSheet
 import com.example.ui.sheets.ManageCategoriesSheet
-import com.example.ui.sheets.SettingsAndSyncSheet
 import com.example.ui.sheets.TransactionEditorSheet
 import com.example.ui.sheets.WalletEditorSheet
 import com.example.ui.sheets.WalletSelectorSheet
@@ -112,27 +133,18 @@ import com.example.ui.state.BudgetProgress
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.SoThuChiTheme
 import com.example.ui.util.formatVnd
-import com.example.ui.viewmodel.CloudSyncViewModel
 import com.example.ui.viewmodel.FinanceViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val preferences = UserPreferences(applicationContext)
-        val database = AppDatabase.getInstance(applicationContext)
-        val repository = FinanceRepository(database)
-        val cloudRepository = CloudBackupRepository(applicationContext, repository)
-
-        val financeFactory = FinanceViewModel.Factory(repository)
-        val cloudFactory = CloudSyncViewModel.Factory(cloudRepository, preferences)
+        val container = (application as SoThuChiApplication).container
+        val preferences = container.preferences
+        container.scheduler.schedulePeriodicWork()
 
         setContent {
             val themeMode by preferences.themeMode.collectAsStateWithLifecycle()
@@ -160,11 +172,15 @@ class MainActivity : ComponentActivity() {
             }
 
             SoThuChiTheme(darkTheme = isDarkTheme) {
-                val vm: FinanceViewModel = viewModel(factory = financeFactory)
-                val cloudVm: CloudSyncViewModel = viewModel(factory = cloudFactory)
+                val vm: FinanceViewModel = viewModel(
+                    factory = FinanceViewModel.Factory(container.finance, preferences, container.scheduler::requestSync)
+                )
                 SoThuChiApp(
                     viewModel = vm,
-                    cloudViewModel = cloudVm,
+                    accountViewModel = viewModel(factory = AccountViewModel.Factory(container)),
+                    toolsViewModel = viewModel(factory = ToolsViewModel.Factory(container)),
+                    reportsViewModel = viewModel(factory = ReportsViewModel.Factory(container.finance)),
+                    preferences = preferences,
                     themeMode = themeMode,
                     isDarkTheme = isDarkTheme,
                     onSelectThemeMode = preferences::setThemeMode
@@ -177,21 +193,32 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun SoThuChiApp(
     viewModel: FinanceViewModel,
-    cloudViewModel: CloudSyncViewModel,
+    accountViewModel: AccountViewModel,
+    toolsViewModel: ToolsViewModel,
+    reportsViewModel: ReportsViewModel,
+    preferences: UserPreferences,
     themeMode: AppThemeMode,
     isDarkTheme: Boolean,
     onSelectThemeMode: (AppThemeMode) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val resolver = context.contentResolver
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val cloudState by cloudViewModel.uiState.collectAsStateWithLifecycle()
+    val accountState by accountViewModel.uiState.collectAsStateWithLifecycle()
+    val dashboard by preferences.dashboard.collectAsStateWithLifecycle()
+    val quickAmounts by preferences.quickAmounts.collectAsStateWithLifecycle()
+    val goals by toolsViewModel.goals.collectAsStateWithLifecycle()
+    val rules by toolsViewModel.rules.collectAsStateWithLifecycle()
+    val templates by toolsViewModel.templates.collectAsStateWithLifecycle()
+    val importPreview by toolsViewModel.importPreview.collectAsStateWithLifecycle()
+    val safetyCopies by toolsViewModel.safetyCopies.collectAsStateWithLifecycle()
     val finance = AppTheme.financeColors
 
-    var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var currentTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
     var showTxSheet by remember { mutableStateOf(false) }
+    var detailTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    var duplicateOf by remember { mutableStateOf<TransactionEntity?>(null) }
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var quickAddInitialType by remember { mutableStateOf(TransactionType.EXPENSE) }
 
@@ -205,47 +232,58 @@ fun SoThuChiApp(
     var editingWallet by remember { mutableStateOf<WalletEntity?>(null) }
 
     var showManageCategories by remember { mutableStateOf(false) }
-    var showSettingsAndSync by remember { mutableStateOf(false) }
-    var showResetConfirm by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf<SettingsDestination?>(null) }
+    var detailWallet by remember { mutableStateOf<WalletEntity?>(null) }
+    var showRuleEditor by remember { mutableStateOf(false) }
+    var editingRule by remember { mutableStateOf<RecurringRuleEntity?>(null) }
+    var showGoalEditor by remember { mutableStateOf(false) }
+    var editingGoal by remember { mutableStateOf<SavingsGoalEntity?>(null) }
+
+    val exportJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.JSON.mime)) { uri ->
+        uri?.let { toolsViewModel.export(ExportFormat.JSON, resolver, it) }
+    }
+    val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.CSV.mime)) { uri ->
+        uri?.let { toolsViewModel.export(ExportFormat.CSV, resolver, it) }
+    }
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { toolsViewModel.readImport(resolver, it) }
+    }
+    val accountActions = remember(accountViewModel, context) {
+        object : AccountActions {
+            override fun signIn() { context.findActivity()?.let(accountViewModel::signIn) }
+            override fun signOut() = accountViewModel.signOut(context)
+            override fun dismissAuthError() = accountViewModel.dismissAuthError()
+            override fun backupNow(replaceForeign: Boolean) = accountViewModel.backupNow(replaceForeign)
+            override fun cancelReplace() = accountViewModel.cancelReplace()
+            override fun prepareRestore() = accountViewModel.prepareRestore()
+            override fun confirmRestore() = accountViewModel.confirmRestore(viewModel::onLedgerReplaced)
+            override fun cancelRestore() = accountViewModel.cancelRestore()
+            override fun setAutoBackup(enabled: Boolean) = accountViewModel.setAutoBackup(enabled)
+            override fun enableSync() = accountViewModel.enableSync()
+            override fun linkWith(mode: LinkMode) = accountViewModel.linkWith(mode)
+            override fun cancelLink() = accountViewModel.cancelLink()
+            override fun disableSync() = accountViewModel.disableSync()
+            override fun syncNow() = accountViewModel.syncNow()
+            override fun retry(task: CloudTask) = accountViewModel.retry(task)
+            override fun restoreConflict(id: Long) = accountViewModel.restoreConflict(id)
+            override fun acceptConflict(id: Long) = accountViewModel.acceptConflict(id)
+            override fun refreshBackupInfo() = accountViewModel.refreshBackupInfo()
+        }
+    }
+
+    fun openEditor(tx: TransactionEntity? = null, type: TransactionType = TransactionType.EXPENSE, copyOf: TransactionEntity? = null) {
+        editingTx = tx
+        duplicateOf = copyOf
+        quickAddInitialType = type
+        showTxSheet = true
+    }
 
     var activeAlertNotice by remember { mutableStateOf<BudgetAlertNotice?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Keep Firebase Auth state strictly synchronized with cloud backup listener lifecycle
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            val user = auth.currentUser
-            cloudViewModel.attachUser(user?.uid, user?.email)
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        val initialUser = Firebase.auth.currentUser
-        cloudViewModel.attachUser(initialUser?.uid, initialUser?.email)
-        onDispose {
-            Firebase.auth.removeAuthStateListener(listener)
-        }
-    }
-
-    // Attempt silent auto sign-in for already-authorized Google accounts (never blocks offline use)
     LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {
-                    val u = Firebase.auth.currentUser
-                    cloudViewModel.attachUser(u?.uid, u?.email)
-                },
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
-    }
-
-    // Auto-backup debounced whenever local financial data changes while signed in
-    LaunchedEffect(Unit) {
-        viewModel.dataChangedEvent.collectLatest {
-            cloudViewModel.scheduleAutoBackupIfNeeded()
-        }
+        toolsViewModel.messages.collect { snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Short) }
     }
 
     if (currentTab != AppTab.HOME) {
@@ -298,9 +336,7 @@ fun SoThuChiApp(
             floatingActionButton = {
                 FloatingActionButton(
                     onClick = {
-                        editingTx = null
-                        quickAddInitialType = TransactionType.EXPENSE
-                        showTxSheet = true
+                        openEditor()
                     },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White,
@@ -394,15 +430,21 @@ fun SoThuChiApp(
                             AppTab.HOME -> HomeScreen(
                                 uiState = uiState,
                                 isDarkTheme = isDarkTheme,
-                                isCloudSignedIn = cloudState.signedInUid != null,
-                                isCloudSyncing = cloudState.isSyncing,
+                                cloudSummary = accountState.summary,
+                                isCloudProtected = accountState.isProtected,
+                                widgets = dashboard,
+                                goals = goals,
+                                onStepMonth = viewModel::stepMonth,
+                                onOpenWalletDetail = { detailWallet = it },
+                                onOpenGoals = { page = SettingsDestination.GOALS },
                                 onToggleHideBalance = viewModel::toggleHideBalance,
                                 onToggleThemeQuick = {
                                     onSelectThemeMode(
                                         if (isDarkTheme) AppThemeMode.LIGHT else AppThemeMode.DARK
                                     )
                                 },
-                                onOpenSettingsAndSync = { showSettingsAndSync = true },
+                                onOpenSettings = { showSettings = true },
+                                onOpenAccount = { page = SettingsDestination.ACCOUNT },
                                 onOpenWalletSelector = { showWalletSelector = true },
                                 onOpenManageCategories = { showManageCategories = true },
                                 onSelectWallet = viewModel::selectWallet,
@@ -413,18 +455,13 @@ fun SoThuChiApp(
                                 onGoToBudgets = { currentTab = AppTab.BUDGETS },
                                 onGoToTransactions = { currentTab = AppTab.TRANSACTIONS },
                                 onTransactionClick = { tx ->
-                                    editingTx = tx
-                                    showTxSheet = true
+                                    detailTx = tx
                                 },
                                 onQuickAddWithType = { txType ->
-                                    editingTx = null
-                                    quickAddInitialType = txType
-                                    showTxSheet = true
+                                    openEditor(type = txType)
                                 },
                                 onAddTransactionClick = {
-                                    editingTx = null
-                                    quickAddInitialType = TransactionType.EXPENSE
-                                    showTxSheet = true
+                                    openEditor()
                                 }
                             )
 
@@ -437,14 +474,13 @@ fun SoThuChiApp(
                                 onSelectSubcategory = viewModel::setTxSubcategory,
                                 onClearFilters = viewModel::clearTxFilters,
                                 onSearchQueryChange = viewModel::setSearchQuery,
+                                onRangeChange = viewModel::setTxRange,
+                                onSelectWallet = viewModel::selectWallet,
                                 onTransactionClick = { tx ->
-                                    editingTx = tx
-                                    showTxSheet = true
+                                    detailTx = tx
                                 },
                                 onAddTransactionClick = {
-                                    editingTx = null
-                                    quickAddInitialType = TransactionType.EXPENSE
-                                    showTxSheet = true
+                                    openEditor()
                                 }
                             )
 
@@ -457,6 +493,7 @@ fun SoThuChiApp(
                                     preselectedBudgetCategory = uiState.unbudgetedExpenseCategories.firstOrNull()?.category
                                     showBudgetEditor = true
                                 },
+                                onCopyPrevious = viewModel::copyBudgetsFromPreviousMonth,
                                 onSetBudgetForCategory = { category ->
                                     editingBudget = null
                                     preselectedBudgetCategory = category
@@ -467,20 +504,26 @@ fun SoThuChiApp(
                                 }
                             )
 
-                            AppTab.REPORTS -> ReportsScreen(
-                                uiState = uiState,
-                                onStepMonth = viewModel::stepMonth,
-                                onShowExpenseChange = viewModel::setReportShowExpense,
-                                onSelectParentCategory = viewModel::setReportParentCategory,
-                                onSelectSubcategory = viewModel::setReportSubcategory,
-                                onClearCategoryFilter = viewModel::clearReportCategoryFilter,
-                                onTransactionClick = { tx ->
-                                    editingTx = tx
-                                    showTxSheet = true
-                                },
-                                onOpenManageSheet = { showSettingsAndSync = true },
-                                onRequestResetDemo = { showResetConfirm = true }
-                            )
+                            AppTab.REPORTS -> {
+                                val reports by reportsViewModel.uiState.collectAsStateWithLifecycle()
+                                ReportsScreen(
+                                    state = reports,
+                                    hideBalance = uiState.hideBalance,
+                                    actions = remember(reportsViewModel) {
+                                        ReportsActions(
+                                            onKind = reportsViewModel::setKind,
+                                            onCustom = reportsViewModel::setCustom,
+                                            onStep = reportsViewModel::step,
+                                            onShowExpense = reportsViewModel::setShowExpense,
+                                            onSelectParent = reportsViewModel::setParent,
+                                            onSelectSubcategory = reportsViewModel::setSubcategory,
+                                            onClearCategory = reportsViewModel::clearCategory,
+                                            onTrendMonths = reportsViewModel::setTrendMonths,
+                                            onTransactionClick = { detailTx = it }
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -560,34 +603,100 @@ fun SoThuChiApp(
     }
 
     // Modal Sheets
-    if (showSettingsAndSync) {
-        SettingsAndSyncSheet(
+    if (showSettings) {
+        SettingsSheet(
             themeMode = themeMode,
-            cloudState = cloudState,
+            accountSummary = accountState.user?.email?.let { "$it · ${accountState.summary}" } ?: accountState.summary,
             onSelectThemeMode = onSelectThemeMode,
-            onGoogleAuthSuccess = {
-                val u = Firebase.auth.currentUser
-                cloudViewModel.attachUser(u?.uid, u?.email)
+            onOpen = {
+                showSettings = false
+                if (it == SettingsDestination.SAFETY_COPIES) toolsViewModel.refreshSafetyCopies()
+                page = it
             },
-            onSignOut = {
-                scope.launch {
-                    cloudViewModel.detachListenersForSignOut()
-                    signOutGoogle(credentialManager, scope)
-                }
+            onExport = { format ->
+                val name = "so-thu-chi-${AppTime.dayKey(System.currentTimeMillis())}.${format.extension}"
+                if (format == ExportFormat.JSON) exportJson.launch(name) else exportCsv.launch(name)
             },
-            onBackupNow = { cloudViewModel.backupNow(silent = false) },
-            onRestoreFromCloud = { cloudViewModel.restoreFromCloud() },
-            onToggleAutoBackup = cloudViewModel::setAutoBackupEnabled,
-            onOpenManageCategories = { showManageCategories = true },
-            onOpenManageWallets = { showWalletSelector = true },
-            onRequestResetDemo = { showResetConfirm = true },
-            onDismiss = { showSettingsAndSync = false }
+            // Some file managers report JSON as plain text or as a generic binary file.
+            onImport = { importFile.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+            onLoadSampleData = { toolsViewModel.loadSampleData(viewModel::onLedgerReplaced) },
+            onStartFresh = { toolsViewModel.startFresh(viewModel::onLedgerReplaced) },
+            onDismiss = { showSettings = false }
+        )
+    }
+
+    when (page) {
+        SettingsDestination.ACCOUNT -> AccountSheet(accountState, accountActions) {
+            page = null
+            accountViewModel.dismissAuthError()
+            accountViewModel.dismissNotice()
+        }
+        SettingsDestination.WALLETS -> LaunchedEffect(Unit) { page = null; showWalletSelector = true }
+        SettingsDestination.CATEGORIES -> LaunchedEffect(Unit) { page = null; showManageCategories = true }
+        SettingsDestination.RECURRING -> RecurringSheet(
+            rules, uiState.categoryMap, uiState.walletMap,
+            onAdd = { editingRule = null; showRuleEditor = true },
+            onEdit = { editingRule = it; showRuleEditor = true },
+            onDismiss = { page = null }
+        )
+        SettingsDestination.GOALS -> GoalsSheet(
+            goals, uiState.walletMap,
+            onAdd = { editingGoal = null; showGoalEditor = true },
+            onEdit = { editingGoal = it; showGoalEditor = true },
+            onDismiss = { page = null }
+        )
+        SettingsDestination.TEMPLATES -> TemplatesSheet(templates, toolsViewModel::deleteTemplate) { page = null }
+        SettingsDestination.DASHBOARD -> DashboardSettingsSheet(
+            dashboard, quickAmounts, preferences::setDashboard, preferences::setQuickAmounts
+        ) { page = null }
+        SettingsDestination.SAFETY_COPIES -> SafetyCopiesSheet(safetyCopies, toolsViewModel::readSafetyCopy) { page = null }
+        null -> Unit
+    }
+
+    if (showRuleEditor) {
+        RecurringEditorSheet(
+            editingRule, uiState.wallets, uiState.categories, toolsViewModel::saveRule, toolsViewModel::deleteRule
+        ) { showRuleEditor = false }
+    }
+    if (showGoalEditor) {
+        GoalEditorSheet(editingGoal, uiState.wallets, toolsViewModel::saveGoal, toolsViewModel::deleteGoal) { showGoalEditor = false }
+    }
+    importPreview?.let { preview ->
+        ImportPreviewDialog(
+            preview,
+            onConfirm = { page = null; toolsViewModel.confirmImport(viewModel::onLedgerReplaced) },
+            onDismiss = toolsViewModel::cancelImport
+        )
+    }
+
+    detailWallet?.let { wallet ->
+        WalletDetailSheet(
+            wallet = uiState.walletMap[wallet.id] ?: wallet,
+            state = uiState,
+            onEdit = { detailWallet = null; editingWallet = uiState.walletMap[wallet.id]; showWalletEditor = true },
+            onTransactionClick = { detailWallet = null; detailTx = it },
+            onDismiss = { detailWallet = null }
+        )
+    }
+
+    detailTx?.let { tx ->
+        TransactionDetailSheet(
+            tx = tx,
+            categories = uiState.categoryMap,
+            wallets = uiState.walletMap,
+            onEdit = { detailTx = null; openEditor(tx = tx) },
+            onDuplicate = { detailTx = null; openEditor(copyOf = tx) },
+            onSaveTemplate = { name -> detailTx = null; viewModel.saveAsTemplate(tx, name) },
+            onDelete = { detailTx = null; viewModel.deleteTransaction(tx) },
+            onDismiss = { detailTx = null }
         )
     }
 
     if (showTxSheet) {
         TransactionEditorSheet(
             editingTransaction = editingTx,
+            duplicateOf = duplicateOf,
+            quickAmounts = quickAmounts,
             wallets = uiState.wallets,
             categories = uiState.categories,
             defaultWalletId = uiState.selectedWalletId ?: uiState.lastUsedWalletId,
@@ -597,7 +706,6 @@ fun SoThuChiApp(
             initialType = quickAddInitialType,
             onPreviewBudgetImpact = viewModel::previewBudgetImpact,
             onSave = viewModel::saveTransaction,
-            onDelete = { viewModel.deleteTransaction(it) },
             onDismiss = {
                 showTxSheet = false
                 editingTx = null
@@ -626,6 +734,7 @@ fun SoThuChiApp(
         BudgetDetailSheet(
             progress = fresh,
             wallets = uiState.walletMap,
+            history = viewModel.budgetHistory(fresh.budget.categoryId, fresh.budget.yearMonth),
             onEditBudget = {
                 editingBudget = fresh.budget
                 preselectedBudgetCategory = fresh.category
@@ -635,8 +744,7 @@ fun SoThuChiApp(
                 viewModel.deleteBudget(fresh.budget.id)
             },
             onTransactionClick = { tx ->
-                editingTx = tx
-                showTxSheet = true
+                detailTx = tx
             },
             onDismiss = { detailBudget = null }
         )
@@ -682,29 +790,10 @@ fun SoThuChiApp(
             onDismiss = { showManageCategories = false }
         )
     }
+}
 
-    if (showResetConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
-            title = { Text("Khôi phục dữ liệu mẫu?") },
-            text = {
-                Text("Thao tác này sẽ thay thế toàn bộ ví, giao dịch và ngân sách hiện tại bằng dữ liệu mẫu ban đầu.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showResetConfirm = false
-                        viewModel.resetDemoData()
-                    }
-                ) {
-                    Text("Khôi phục", color = finance.expense, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) {
-                    Text("Hủy")
-                }
-            }
-        )
-    }
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

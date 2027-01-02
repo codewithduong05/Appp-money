@@ -60,6 +60,7 @@ import com.example.data.model.CategoryEntity
 import com.example.data.model.CategoryType
 import com.example.data.model.WalletEntity
 import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.ConfirmDialog
 import com.example.ui.theme.AppTheme
 import com.example.ui.util.availableCategoryIcons
 import com.example.ui.util.availablePaletteHex
@@ -67,6 +68,7 @@ import com.example.ui.util.availableWalletIcons
 import com.example.ui.util.colorFromHexLong
 import com.example.ui.util.formatVnd
 import com.example.ui.util.iconForKey
+import com.example.ui.util.walletTypeLabel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -237,7 +239,8 @@ fun WalletSelectorSheet(
 fun WalletEditorSheet(
     editingWallet: WalletEntity?,
     canDelete: Boolean,
-    onSave: (WalletEntity) -> Unit,
+    /** The wallet to store, and the wallet as it was when this form opened. */
+    onSave: (WalletEntity, WalletEntity?) -> Unit,
     onDelete: ((WalletEntity) -> Unit)?,
     onDismiss: () -> Unit
 ) {
@@ -246,6 +249,18 @@ fun WalletEditorSheet(
     var name by remember { mutableStateOf(editingWallet?.name.orEmpty()) }
     var balanceDigits by remember { mutableStateOf(editingWallet?.balance?.toString() ?: "0") }
     var iconKey by remember { mutableStateOf(editingWallet?.iconKey ?: "cash") }
+    var isDefault by remember { mutableStateOf(editingWallet?.isDefault ?: false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete && editingWallet != null && onDelete != null) {
+        ConfirmDialog(
+            title = "Xóa ví ${editingWallet.name}?",
+            text = "Mọi giao dịch, giao dịch định kỳ và mẫu dùng ví này sẽ bị xóa và không hoàn tác được. " +
+                "Số dư các ví khác không đổi, kể cả tiền đã chuyển qua lại.",
+            confirmLabel = "Xóa ví",
+            onConfirm = { confirmDelete = false; onDelete(editingWallet); onDismiss() },
+            onDismiss = { confirmDelete = false }
+        )
+    }
     var colorHex by remember { mutableLongStateOf(editingWallet?.colorHex ?: availablePaletteHex.first()) }
 
     ModalBottomSheet(
@@ -275,10 +290,7 @@ fun WalletEditorSheet(
                     fontWeight = FontWeight.Bold
                 )
                 if (editingWallet != null && canDelete && onDelete != null) {
-                    IconButton(onClick = {
-                        onDelete(editingWallet)
-                        onDismiss()
-                    }) {
+                    IconButton(onClick = { confirmDelete = true }, modifier = Modifier.testTag("wallet_delete")) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Xóa ví",
@@ -318,6 +330,14 @@ fun WalletEditorSheet(
                 shape = RoundedCornerShape(16.dp)
             )
 
+            if (editingWallet != null && balanceDigits.toLongOrNull() != editingWallet.balance) {
+                Text(
+                    "Sửa số dư sẽ điều chỉnh số dư ban đầu của ví, không tạo giao dịch và không tính vào thu chi.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            SwitchRow("Ví mặc định", "Hiển thị đầu danh sách", isDefault, { isDefault = it }, "wallet_default")
+
             Text("Biểu tượng", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 availableWalletIcons.forEach { key ->
@@ -335,7 +355,7 @@ fun WalletEditorSheet(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = iconForKey(key),
-                                contentDescription = null,
+                                contentDescription = walletTypeLabel(key),
                                 tint = if (selected) colorFromHexLong(colorHex)
                                 else MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -377,8 +397,10 @@ fun WalletEditorSheet(
                             name = name.trim(),
                             balance = balance,
                             iconKey = iconKey,
-                            colorHex = colorHex
-                        )
+                            colorHex = colorHex,
+                            isDefault = isDefault
+                        ),
+                        editingWallet
                     )
                     onDismiss()
                 },
