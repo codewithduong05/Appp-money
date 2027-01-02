@@ -1,5 +1,7 @@
 package com.example.ui.sheets
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -217,26 +219,22 @@ private fun BackupCard(state: AccountUiState, actions: AccountActions) {
             if (backup != null && state.backupIsForeign) {
                 StatusBanner(
                     "Bản này được tạo từ thiết bị hoặc lần cài đặt khác. Hãy khôi phục trước nếu bạn vừa đổi máy.",
-                    isError = false, modifier = Modifier.testTag("restore_required")
+                    isError = false, isWarning = true, modifier = Modifier.testTag("restore_required")
                 )
             }
+            // The safe next step is the prominent one: restoring when this device has not seen the backup yet.
+            val restoreFirst = backup != null && state.backupIsForeign
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = { actions.backupNow(false) }, enabled = !state.isBusy,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("cloud_backup_now_button"), shape = RoundedCornerShape(14.dp)
-                ) {
-                    if (state.task == CloudTask.BACKUP) ButtonSpinner() else Icon(Icons.Rounded.CloudUpload, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Sao lưu")
-                }
-                OutlinedButton(
-                    onClick = actions::prepareRestore, enabled = !state.isBusy && backup != null,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("cloud_restore_button"), shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Rounded.CloudDownload, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Khôi phục")
-                }
+                CloudButton(
+                    "Sao lưu", Icons.Rounded.CloudUpload, prominent = !restoreFirst, enabled = !state.isBusy,
+                    busy = state.task == CloudTask.BACKUP, onClick = { actions.backupNow(false) },
+                    modifier = Modifier.weight(1f).testTag("cloud_backup_now_button")
+                )
+                CloudButton(
+                    "Khôi phục", Icons.Rounded.CloudDownload, prominent = restoreFirst, enabled = !state.isBusy && backup != null,
+                    busy = state.task == CloudTask.RESTORE, onClick = actions::prepareRestore,
+                    modifier = Modifier.weight(1f).testTag("cloud_restore_button")
+                )
             }
             SwitchRow(
                 "Tự động sao lưu hằng ngày", "Chỉ cập nhật bản do máy này tạo, không bao giờ ghi đè bản của máy khác",
@@ -244,6 +242,21 @@ private fun BackupCard(state: AccountUiState, actions: AccountActions) {
             )
         }
     }
+}
+
+@Composable
+private fun CloudButton(
+    label: String, icon: ImageVector, prominent: Boolean, enabled: Boolean, busy: Boolean, onClick: () -> Unit, modifier: Modifier
+) {
+    val content: @Composable RowScope.() -> Unit = {
+        if (busy) ButtonSpinner() else Icon(icon, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label)
+    }
+    val sized = modifier.heightIn(min = 48.dp)
+    val shape = RoundedCornerShape(14.dp)
+    if (prominent) Button(onClick, sized, enabled, shape, content = content)
+    else OutlinedButton(onClick, sized, enabled, shape, content = content)
 }
 
 @Composable

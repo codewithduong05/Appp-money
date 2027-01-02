@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.layout.padding
+import kotlin.math.ceil
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -10,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.semantics.contentDescription
@@ -203,7 +208,7 @@ fun FlowBarChart(points: List<FlowPoint>, description: String, modifier: Modifie
     val maxVal = max(1L, points.maxOfOrNull { max(it.income, it.expense) } ?: 1L)
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             LegendDot(color = finance.chartIncome, label = "Thu nhập (trái)")
             LegendDot(color = finance.chartExpense, label = "Chi tiêu (phải)")
         }
@@ -262,19 +267,20 @@ fun FlowBarChart(points: List<FlowPoint>, description: String, modifier: Modifie
                 bar(point.expense, center + gap / 2f, finance.chartExpense)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            // At most seven labels fit without colliding on a small screen; the rest are found by tapping.
-            val every = (points.size + 6) / 7
-            points.indices.step(every.coerceAtLeast(1)).forEach { index ->
-                Text(
-                    text = points[index].label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(minOf(every, points.size - index).toFloat()),
-                    textAlign = if (every > 1) TextAlign.Start else TextAlign.Center,
-                    maxLines = 1, softWrap = false
-                )
+        val measurer = rememberTextMeasurer()
+        val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val labelHeight = with(LocalDensity.current) { (labelStyle.fontSize * 1.6f).toDp() }
+        Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(labelHeight)) {
+            if (points.isEmpty()) return@Canvas
+            val labels = points.map { measurer.measure(it.label, labelStyle, maxLines = 1, softWrap = false) }
+            val groupWidth = size.width / points.size
+            // Show as many labels as fit without touching; the others are found by tapping their bar.
+            val needed = labels.maxOf { it.size.width } + 8.dp.toPx()
+            val every = ceil(needed / groupWidth).toInt().coerceAtLeast(1)
+            for (index in points.indices step every) {
+                val width = labels[index].size.width
+                val left = (groupWidth * (index + 0.5f) - width / 2f).coerceIn(0f, max(0f, size.width - width))
+                drawText(labels[index], topLeft = Offset(left, 0f))
             }
         }
     }
@@ -289,7 +295,9 @@ fun ShareBar(label: String, valueText: String, percent: Int, modifier: Modifier 
             Spacer(Modifier.width(8.dp))
             Text("$valueText · $percent%", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         }
-        LinearProgressIndicator(progress = { percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
+        LinearProgressIndicator(
+            progress = { percent.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth(), gapSize = 0.dp, drawStopIndicator = {}
+        )
     }
 }
 

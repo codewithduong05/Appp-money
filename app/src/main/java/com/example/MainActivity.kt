@@ -103,6 +103,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -385,19 +388,26 @@ fun SoThuChiApp(
                                             }
                                         }
                                     ) {
-                                        Icon(imageVector = icon, contentDescription = tab.label)
+                                        Icon(imageVector = icon, contentDescription = null)
                                     }
                                 } else {
-                                    Icon(imageVector = icon, contentDescription = tab.label)
+                                    Icon(imageVector = icon, contentDescription = null)
                                 }
                             },
                             label = {
-                                Text(
-                                    text = tab.label,
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
+                                // A quarter of a small screen cannot hold these at the largest font sizes.
+                                val density = LocalDensity.current
+                                CompositionLocalProvider(
+                                    LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.2f))
+                                ) {
+                                    Text(
+                                        text = tab.label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
                             },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.primary,

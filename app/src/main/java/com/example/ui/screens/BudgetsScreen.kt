@@ -47,6 +47,7 @@ import com.example.data.model.BudgetAlertStatus
 import com.example.data.model.CategoryEntity
 import androidx.compose.material.icons.rounded.ContentCopy
 import com.example.ui.components.ActionRow
+import com.example.ui.components.AmountText
 import com.example.ui.components.OutlinedCard
 import com.example.ui.components.BudgetArcGauge
 import com.example.ui.components.BudgetProgressBar
@@ -177,14 +178,7 @@ fun BudgetsScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Text(
-                                    text = formatVnd(kotlin.math.abs(totalRemaining)),
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = statusAccent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                AmountText(formatVnd(kotlin.math.abs(totalRemaining)), MaterialTheme.typography.headlineSmall, statusAccent)
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     text = "Đã chi: ${formatVndCompact(uiState.totalBudgetSpent)}",

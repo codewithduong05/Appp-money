@@ -1,5 +1,6 @@
 package com.example.ui.sheets
 
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -90,7 +91,7 @@ fun SettingsSheet(
     AppSheet(title = "Cài đặt", onDismiss = onDismiss) {
         OutlinedCard {
             ActionRow(
-                Icons.Rounded.CloudDone, "Tài khoản & sao lưu", accountSummary,
+                Icons.Rounded.Cloud, "Tài khoản & sao lưu", accountSummary,
                 { onOpen(SettingsDestination.ACCOUNT) }, Modifier.testTag("settings_account")
             )
         }
@@ -124,7 +125,7 @@ fun SettingsSheet(
                             },
                             contentDescription = null, tint = tint, modifier = Modifier.size(20.dp)
                         )
-                        Text(mode.label, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = tint)
+                        Text(mode.label, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = tint, textAlign = TextAlign.Center)
                     }
                 }
             }

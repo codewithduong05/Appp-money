@@ -293,7 +293,8 @@ class AccountViewModel(private val container: AppContainer) : ViewModel() {
             } finally {
                 local.update { it.copy(task = null, progress = null) }
             }
-            local.update { it.copy(notice = notice) }
+            // The outcome belongs to the account that started it.
+            if (auth.currentUid == uid) local.update { it.copy(notice = notice) }
         }
     }
 

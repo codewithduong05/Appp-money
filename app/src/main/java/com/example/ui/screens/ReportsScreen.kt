@@ -20,7 +20,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.style.TextAlign
+import com.example.ui.components.AmountText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -112,6 +115,14 @@ fun ReportsScreen(state: ReportsUiState, hideBalance: Boolean, actions: ReportsA
             }
         }
 
+        if (state.isLoading) {
+            // Zeros before the first result would look like real figures.
+            item(key = "loading") {
+                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
+            return@LazyColumn
+        }
+
         item(key = "category_filter") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -147,8 +158,16 @@ fun ReportsScreen(state: ReportsUiState, hideBalance: Boolean, actions: ReportsA
                     Text("So sánh ${if (showExpense) "chi tiêu" else "thu nhập"}$filterTitleSuffix", style = MaterialTheme.typography.titleMedium)
                     fun pick(flow: CashFlow) = if (showExpense) flow.expense else flow.income
                     ComparisonRow("Kỳ trước", controls.period.previous().describe(), pick(state.previous), pick(state.current), showExpense)
-                    HorizontalDivider(color = finance.cardBorder)
-                    ComparisonRow("Cùng kỳ năm trước", controls.period.lastYear().describe(), pick(state.lastYear), pick(state.current), showExpense)
+                    if (controls.period.kind != PeriodKind.YEAR) {
+                        HorizontalDivider(color = finance.cardBorder)
+                        ComparisonRow("Cùng kỳ năm trước", controls.period.lastYear().describe(), pick(state.lastYear), pick(state.current), showExpense)
+                    }
+                    if (System.currentTimeMillis() < controls.period.until) {
+                        Text(
+                            "Kỳ này chưa kết thúc nên mức giảm có thể chỉ là tạm thời.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -387,16 +406,10 @@ private fun MetricTile(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = valueColor,
-                maxLines = 1
-            )
+            AmountText(value, MaterialTheme.typography.titleMedium, valueColor)
         }
     }
 }

@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.foundation.text.TextAutoSize
 import android.app.DatePickerDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -122,6 +125,13 @@ fun SheetContent(
     }
 }
 
+/** An amount must never lose digits: on narrow screens or with large fonts it shrinks instead. */
+@Composable
+fun AmountText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) = Text(
+    text = text, modifier = modifier, style = style, fontWeight = FontWeight.Bold, color = color, maxLines = 1, softWrap = false,
+    autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp)
+)
+
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) = Text(
     text = text,
@@ -177,13 +187,19 @@ fun ActionRow(
 }
 
 @Composable
-fun StatusBanner(message: String, isError: Boolean, modifier: Modifier = Modifier, action: @Composable (() -> Unit)? = null) {
+fun StatusBanner(
+    message: String, isError: Boolean, modifier: Modifier = Modifier, isWarning: Boolean = false, action: @Composable (() -> Unit)? = null
+) {
     val finance = AppTheme.financeColors
-    val accent = if (isError) finance.expense else finance.safe
+    val (accent, background, border) = when {
+        isError -> Triple(finance.expense, finance.expenseSoft, finance.expenseBorder)
+        isWarning -> Triple(finance.warning, finance.warningSoft, finance.warningBorder)
+        else -> Triple(finance.safe, finance.safeSoft, finance.safe.copy(alpha = 0.35f))
+    }
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (isError) finance.expenseSoft else finance.safeSoft,
-        border = BorderStroke(1.dp, if (isError) finance.expenseBorder else finance.safe.copy(alpha = 0.35f)),
+        color = background,
+        border = BorderStroke(1.dp, border),
         modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
     ) {
         Row(
@@ -192,8 +208,8 @@ fun StatusBanner(message: String, isError: Boolean, modifier: Modifier = Modifie
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
-                contentDescription = if (isError) "Lỗi" else null, tint = accent, modifier = Modifier.size(18.dp)
+                if (isError || isWarning) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                contentDescription = if (isError) "Lỗi" else if (isWarning) "Lưu ý" else null, tint = accent, modifier = Modifier.size(18.dp)
             )
             Text(
                 message, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium,

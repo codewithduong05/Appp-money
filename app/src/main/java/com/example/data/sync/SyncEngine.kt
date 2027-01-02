@@ -13,6 +13,7 @@ import com.example.data.model.SyncRecordEntity
 import com.example.data.model.SyncState
 import com.example.data.preferences.UserPreferences
 import com.example.data.repository.FinanceRepository
+import com.example.ui.util.formatVnd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -507,7 +508,7 @@ class SyncEngine(
             SyncConflictEntity(
                 kind = record.kind.name,
                 syncId = record.syncId,
-                summary = listOfNotNull(KIND_LABELS[record.kind], name?.takeIf { it.isNotBlank() }, amount?.let { "$it ₫" }).joinToString(" · "),
+                summary = listOfNotNull(KIND_LABELS[record.kind], name?.takeIf { it.isNotBlank() }, amount?.let { formatVnd(it) }).joinToString(" · "),
                 resolution = resolution,
                 discardedJson = discarded?.let { JSONObject(it).toString() },
                 createdAt = now()

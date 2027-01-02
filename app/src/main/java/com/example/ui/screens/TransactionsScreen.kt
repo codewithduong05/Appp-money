@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.BorderStroke
 import com.example.ui.state.DateRange
 import com.example.ui.components.WalletChips
@@ -202,7 +203,9 @@ fun TransactionsScreen(
                     .testTag("tx_search_input"),
                 placeholder = {
                     Text(
-                        text = "Tìm danh mục cha, con hoặc ghi chú...",
+                        text = "Tìm ghi chú, danh mục, số tiền",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 },

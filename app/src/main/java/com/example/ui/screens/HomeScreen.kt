@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import com.example.ui.components.AmountText
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -169,14 +171,14 @@ fun HomeScreen(
                 }
 
                 // Second compact row: Wallet picker + Cloud Sync status pill
-                Row(
+                // Two rows when a large font or a long wallet name does not fit next to the status.
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         modifier = Modifier
-                            .weight(1f, fill = false)
                             .minimumInteractiveComponentSize()
                             .testTag("home_wallet_selector")
                             .clip(RoundedCornerShape(50))
@@ -215,7 +217,6 @@ fun HomeScreen(
                         }
                     }
 
-                    Spacer(Modifier.width(8.dp))
                     Surface(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -734,16 +735,8 @@ private fun HeroFlowPill(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.8f),
-                    maxLines = 1
                 )
-                Text(
-                    text = amountText,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                AmountText(amountText, MaterialTheme.typography.titleSmall, Color.White)
             }
         }
     }
